@@ -34,6 +34,6 @@ for p in range(40):
 
 df = pd.DataFrame(rows, columns=["review_id", "product_id", "text", "rating", "label"])
 os.makedirs("data/sample", exist_ok=True)
-df.to_csv("data/sample/synthetic_reviews.csv", index=False)
+df.to_csv("data/sample/synthetic_reviews.csv", index=False, lineterminator="\n")
 print(f"Wrote data/sample/synthetic_reviews.csv with {len(df)} synthetic rows "
       f"({df.label.mean():.0%} suspicious)")

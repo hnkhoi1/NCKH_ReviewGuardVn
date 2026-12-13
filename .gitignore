@@ -27,7 +27,7 @@ data/external/*
 # Experiment tracking and model weights
 mlruns/
 mlartifacts/
-mlflow.db
+*.db
 /models/
 *.pt
 *.pth
@@ -41,3 +41,23 @@ Thumbs.db
 .vscode/
 .idea/
 *.log
+
+# Local experiments, SQLite companions and exports
+.env.*
+!.env.example
+*.db-wal
+*.db-shm
+*.db-journal
+*.sqlite
+*.sqlite3
+*.ckpt
+*.onnx
+*.pkl
+*.npz
+/data/images/
+/data/annotations/
+/data/splits/
+/outputs/
+/checkpoints/
+/img_processed/cache/
+/img_processed/outputs/

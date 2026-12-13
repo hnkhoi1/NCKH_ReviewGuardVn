@@ -4,7 +4,7 @@
 
 Student scientific research (NCKH) project, academic year 2026–2027.
 
-ReviewGuard VN decides whether a Vietnamese e-commerce review is trustworthy or suspicious by combining
+ReviewGuard VN aims to assess whether a Vietnamese e-commerce review is trustworthy or suspicious by combining
 two sources of evidence, and explains its decision:
 
 | Branch | Question it answers | Main techniques |
@@ -16,13 +16,15 @@ two sources of evidence, and explains its decision:
 
 ## Status
 
-This repository currently holds the project skeleton (October 2026 milestone). Model code is added step by step
-following the schedule in the research proposal.
+Start with [Quy trình Git của Huy và Khôi](CONTRIBUTING.md) for branches and pull requests.
+[Project map](docs/PROJECT_MAP.md) separates working code from planned research.
+Use Python 3.11 for the shared CPU checks. GitHub Actions runs the test suite for pull requests into `main`.
 
 - [x] Repository skeleton and experiment tracking
 - [ ] Literature survey and taxonomy of untrustworthy reviews
 - [ ] Data collection and annotation guideline
-- [ ] Baselines (TF-IDF + linear models)
+- [x] TF-IDF + logistic regression smoke test on synthetic data
+- [ ] Baseline evaluation on real data
 - [ ] Transformer models (PhoBERT, XLM-R)
 - [ ] Review-pattern analysis (embeddings, clustering, anomaly detection)
 - [ ] Fusion model and evaluation
@@ -38,15 +40,16 @@ NCKH_ReviewGuardVn/
 ├── requirements-ml.txt        Heavy ML dependencies (transformers, SHAP, Streamlit, ...)
 ├── pyproject.toml             Makes `src/reviewguard` installable (pip install -e .)
 ├── configs/                   One YAML file per experiment
-├── data/                      Local data only; never committed (see docs/DATA_POLICY.md)
+├── data/                      Private data stays local (see docs/DATA_POLICY.md)
 │   └── sample/                Tiny synthetic sample used for smoke tests
 ├── docs/                      Experiment tracking guide, data policy, literature review
 ├── notebooks/                 Exploratory notebooks
 ├── scripts/                   Command-line entry points (train, make sample data, ...)
 ├── src/reviewguard/           Python package
 │   ├── data.py                Loading and splitting (split by product/shop to avoid leakage)
+│   ├── src_data/              Pydantic schemas for review and annotation data
 │   ├── tracking.py            MLflow helper: every run logs params, metrics, git commit, data hash
-│   ├── models/                Content-based classifiers
+│   ├── models/                TF-IDF baseline and taxonomy
 │   ├── patterns/              Review-pattern analysis (placeholder)
 │   ├── evaluation/            Metrics
 │   └── explain/               Explanations (placeholder)
@@ -64,30 +67,24 @@ git clone https://github.com/hnkhoi1/NCKH_ReviewGuardVn.git
 cd NCKH_ReviewGuardVn
 
 py -3 -m venv .venv
-.\.venv\Scripts\Activate.ps1
-python -m pip install --upgrade pip
-pip install -r requirements.txt
-pip install -e .
-```
-
-If PowerShell refuses to run `Activate.ps1`, run this once and retry:
-
-```powershell
-Set-ExecutionPolicy -Scope CurrentUser -ExecutionPolicy RemoteSigned
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt
+.\.venv\Scripts\python.exe -m pip install -e .
 ```
 
 ### Run the smoke test
 
+The synthetic CSV is included. Only regenerate it with `scripts/make_sample_data.py` when needed.
+
 ```powershell
-python scripts/make_sample_data.py
-python scripts/train_baseline.py --config configs/baseline_tfidf_lr.yaml
-pytest
+.\.venv\Scripts\python.exe -m pytest -q
+$env:MLFLOW_TRACKING_URI = "sqlite:///mlflow.db"
+.\.venv\Scripts\python.exe scripts/train_baseline.py --config configs/baseline_tfidf_lr.yaml
 ```
 
 ### Look at the results
 
 ```powershell
-mlflow ui --backend-store-uri sqlite:///mlflow.db
+.\.venv\Scripts\mlflow.exe ui --backend-store-uri sqlite:///mlflow.db --host 127.0.0.1 --port 5000
 ```
 
 Open <http://127.0.0.1:5000>. Each run shows its parameters, metrics, git commit and a hash of the data file.
@@ -98,7 +95,7 @@ See [docs/EXPERIMENT_TRACKING.md](docs/EXPERIMENT_TRACKING.md) for the conventio
 Install PyTorch first by choosing your CPU/GPU build on <https://pytorch.org/get-started/locally/>, then:
 
 ```powershell
-pip install -r requirements-ml.txt
+.\.venv\Scripts\python.exe -m pip install -r requirements-ml.txt
 ```
 
 ## Data

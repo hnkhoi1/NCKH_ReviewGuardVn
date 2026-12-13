@@ -1,0 +1,42 @@
+name: ReviewGuard CI
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  checks:
+    name: ReviewGuard checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      MLFLOW_TRACKING_URI: sqlite:///mlflow.db
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405 # v6.2.0
+        with:
+          python-version: '3.11'
+          cache: pip
+          cache-dependency-path: requirements.txt
+      - name: Check tracked paths
+        run: python scripts/check_git_files.py
+      - name: Install CPU dependencies
+        run: |
+          python -m pip install -r requirements.txt
+          python -m pip install -e .
+          python -m pip check
+      - name: Reproduce synthetic sample
+        run: |
+          python scripts/make_sample_data.py
+          git diff --exit-code -- data/sample/synthetic_reviews.csv
+      - name: Run pytest
+        run: python -m pytest -q
+      - name: Train synthetic baseline
+        run: python scripts/train_baseline.py --config configs/baseline_tfidf_lr.yaml
