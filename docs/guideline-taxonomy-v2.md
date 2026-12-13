@@ -4,6 +4,8 @@
 **Phiên bản Taxonomy:** v2.0 (Tích hợp Đa phương thức, AI-generated, và Cấp độ cụm)
 **Đối tượng sử dụng:** Nhóm nghiên cứu & Chuyên viên gán nhãn (Annotators)
 
+> **Bản thảo nghiên cứu.** Chưa dùng các ngưỡng hoặc dấu hiệu văn phong, ảnh hay cụm để tự động kết luận gian lận. Xem [các quyết định cần thống nhất](PROJECT_MAP.md) trước khi ánh xạ vào schema.
+
 ## 1. Mục đích
 Tài liệu này cung cấp định nghĩa, quy tắc định lượng và ví dụ nhằm chuẩn hóa quá trình gán nhãn cho tập dữ liệu trên sàn TMĐT Việt Nam. Mục tiêu là đạt hệ số đồng thuận $\kappa \ge 0.75$, phục vụ huấn luyện mô hình kết hợp Text-Image và Phân tích Cụm.
 
@@ -45,7 +47,7 @@ QUY TẮC ĐỊNH LƯỢNG VÀ PHÂN LOẠI VĂN BẢN/HÌNH ẢNH
 
 1. ĐỊNH LƯỢNG VĂN BẢN RỖNG / NGHÈO NÀN (POOR TEXT):
    - Tiêu chí: Dưới 15 ký tự VÀ không tạo thành từ ngữ có nghĩa (vd: "hgdksj", "abcd", ".").
-   - Xử lý: 
+   - Xử lý:
      + Nếu Ảnh Thật/Hợp lệ -> Nhãn: TRUSTWORTHY (Người dùng lười gõ chữ, nhưng ảnh thật).
      + Nếu Ảnh Rác/Không liên quan -> Nhãn: OFF-TOPIC.
      + Nếu Không có Ảnh -> Nhãn: UNCERTAIN (Bỏ qua mẫu này trong tập train, hoặc gán mức độ tin cậy thấp).
@@ -66,9 +68,9 @@ QUY TẮC ĐỊNH LƯỢNG VÀ PHÂN LOẠI VĂN BẢN/HÌNH ẢNH
 
 ## 4. Quy trình Đánh giá Đa nguồn (Image-First Workflow)
 
-1. **Bước 1 (Xác thực Hình ảnh):** 
+1. **Bước 1 (Xác thực Hình ảnh):**
    - Không ảnh $\rightarrow$Đưa vào `Uncertain`, Xét Text.
-   - Ảnh lạc đề (meme, màn hình đen) $\rightarrow$ Đưa vào `Uncertain`, xét Text. 
+   - Ảnh lạc đề (meme, màn hình đen) $\rightarrow$ Đưa vào `Uncertain`, xét Text.
    - Ảnh copy mạng/shop $\rightarrow$ Cảnh báo `Deceptive`.
    - Ảnh sai sản phẩm $\rightarrow$ Cảnh báo `Misleading`.
 2. **Bước 2 (Xử lý Uncertain & Text):** Dựa vào bảng "Quy tắc định lượng" ở Mục 3 để giải quyết. Text vô nghĩa + Ảnh meme = `Off-topic`. Text có ý nghĩa + Ảnh meme = `Trustworthy` (chỉ cày xu bằng ảnh).
@@ -82,9 +84,9 @@ Annotator sẽ được cung cấp một **Tập hợp đánh giá (Review Batch
 ### 5.1. Nhóm Trùng lặp (Near-duplicate Cluster)
 * **Định nghĩa:** Nhiều đánh giá (từ các tài khoản khác nhau) có nội dung chữ hoặc hình ảnh gần như y hệt nhau.
 * **Tiêu chí định lượng (Threshold):** Nhóm từ 3 đánh giá trở lên, có độ tương đồng văn bản $\ge 85\%$ (Jaccard hoặc Cosine Similarity) HOẶC sử dụng chung 1 hình ảnh đính kèm.
-* **Nhãn Cụm:** `Pattern: Near-duplicate`. (Kéo theo nhãn Đơn dòng của toàn bộ cụm này thành `Deceptive / Fake`).
+* **Nhãn Cụm:** `Pattern: Near-duplicate`. Đưa các review trong cụm vào danh sách cần đối chiếu trước khi gán nhãn từng dòng.
 
 ### 5.2. Bùng nổ Thời gian (Time-burst Cluster)
 * **Định nghĩa:** Sự gia tăng đột biến, bất thường của các đánh giá 5 sao trong một thời gian rất ngắn cho một sản phẩm.
 * **Tiêu chí định lượng (Threshold):** $>70\%$ tổng số đánh giá của sản phẩm đó được đăng tải tập trung trong vòng 24 - 48 giờ, và $\ge 90\%$ trong số đó là đánh giá 5 sao.
-* **Nhãn Cụm:** `Pattern: Time-burst`. 
+* **Nhãn Cụm:** `Pattern: Time-burst`.

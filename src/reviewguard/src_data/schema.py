@@ -1,16 +1,11 @@
 """Input and normalized data schemas for ReviewGuard VN taxonomy v2.0."""
-import sys
-from pathlib import Path
-# Tự động tìm và thêm thư mục 'src' vào sys.path
-PROJECT_ROOT = Path(__file__).resolve().parents[1]
-if str(PROJECT_ROOT) not in sys.path:
-    sys.path.insert(0, str(PROJECT_ROOT))
 
 from datetime import datetime
 from enum import Enum
+
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
-from models.taxonomy import MainLabel, PatternAnalysisStatus, PatternRecord, SuspiciousSubtype
+from reviewguard.models.taxonomy import MainLabel, PatternAnalysisStatus, PatternRecord, SuspiciousSubtype
 
 
 class ReviewSource(str, Enum):
@@ -34,11 +29,11 @@ class RawReviewRecord(DataModel):
     seller_id: str | None = None
     reviewer_id_hash: str | None = None
     helpful_votes: int | None = Field(default=None, ge=0)
-    
+
     has_media: bool | None = None
     review_image_uris: list[str] = Field(default_factory=list)
     seller_product_uris: list[str] = Field(default_factory=list)
-    
+
     source: ReviewSource = ReviewSource.UNKNOWN
     source_dataset: str | None = None
     source_label: str | None = None
@@ -71,11 +66,11 @@ class NormalizedReviewRecord(DataModel):
     seller_id: str | None = None
     reviewer_id_hash: str | None = None
     helpful_votes: int | None = Field(default=None, ge=0)
-    
+
     has_media: bool | None = None
     review_image_uris: list[str] = Field(default_factory=list)
     seller_product_uris: list[str] = Field(default_factory=list)
-    
+
     source: ReviewSource = ReviewSource.UNKNOWN
     source_dataset: str | None = None
     source_label: str | None = None
@@ -90,7 +85,7 @@ class SourceLabelMapping(DataModel):
     mapped_sub_labels: list[SuspiciousSubtype] = Field(default_factory=list)
     mapping_rule: str = Field(min_length=1)
     mapping_confidence: float | None = Field(default=None, ge=0.0, le=1.0)
-    
+
     taxonomy_version: str = Field(default="v2.0", min_length=1)
     held_out: bool = False
 
@@ -113,7 +108,7 @@ class PatternAnalysisResult(DataModel):
     scope_type: str = Field(min_length=1)  # e.g. product or seller
     scope_id: str = Field(min_length=1)
     status: PatternAnalysisStatus
-    patterns: list[PatternRecord] = Field(default_factory=list)
+    patterns: list[PatternRecord] = Field(default_factory=list, validate_default=True)
     message: str | None = None
 
     @field_validator("patterns")
