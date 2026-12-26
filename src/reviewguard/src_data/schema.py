@@ -8,15 +8,23 @@ if str(PROJECT_ROOT) not in sys.path:
 
 from datetime import datetime
 from enum import Enum
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
-from models.taxonomy import MainLabel, PatternAnalysisStatus, PatternRecord, SuspiciousSubtype
+from reviewguard.models.taxonomy import (
+    ImageComparisonStatus,
+    MainLabel,
+    PatternAnalysisStatus,
+    PatternRecord,
+    SuspiciousSubtype,
+)
 
 
 class ReviewSource(str, Enum):
     """Known corpus origins; UNKNOWN supports future sources without inventing provenance."""
     VISPAMREVIEWS = "vispamreviews"
     SELF_COLLECTED = "self_collected"
+    VIMRHP = "vimrhp"
+    EXTERNAL = "external"
     UNKNOWN = "unknown"
 
 
@@ -28,9 +36,14 @@ class RawReviewRecord(DataModel):
     """Review as received from a source, before normalization or label mapping."""
     review_id: str = Field(min_length=1)
     review_text: str = ""
+    platform: str | None = None
     star_rating: int | None = Field(default=None, ge=1, le=5)
     posted_at: datetime | None = None
+    collection_date: datetime | None = None
     product_id: str | None = None
+    product_name: str | None = None
+    source_url: str | None = None
+    variant_id: str | None = None
     seller_id: str | None = None
     reviewer_id_hash: str | None = None
     helpful_votes: int | None = Field(default=None, ge=0)
@@ -38,13 +51,24 @@ class RawReviewRecord(DataModel):
     has_media: bool | None = None
     review_image_uris: list[str] = Field(default_factory=list)
     seller_product_uris: list[str] = Field(default_factory=list)
+
+    image_comparison_status: ImageComparisonStatus = ImageComparisonStatus.NOT_CHECKED
+    image_similarity_score: float | None = Field(default=None, ge=-1.0, le=1.0)
+    best_review_image_uri: str | None = None
+    best_seller_image_uri: str | None = None
+    image_comparison_model: str | None = None
+    image_comparison_notes: str | None = None
     
     source: ReviewSource = ReviewSource.UNKNOWN
     source_dataset: str | None = None
     source_label: str | None = None
+    source_record_id: str | None = None
+    original_split: str | None = None
 
     @field_validator(
-        "product_id", "seller_id", "reviewer_id_hash", "source_dataset", "source_label",
+        "product_id", "variant_id", "seller_id", "reviewer_id_hash", "source_dataset", "source_label", "platform",
+        "best_review_image_uri", "best_seller_image_uri",
+        "image_comparison_model", "image_comparison_notes",
         mode="before",
     )
     @classmethod
@@ -53,21 +77,19 @@ class RawReviewRecord(DataModel):
             return None
         return value
 
-    @model_validator(mode="after")
-    def validate_media_consistency(self) -> "RawReviewRecord":
-        if self.has_media and not self.review_image_uris:
-            raise ValueError("has_media is True but review_image_uris is empty")
-        return self
-
-
 class NormalizedReviewRecord(DataModel):
     """Validated review retaining raw text alongside the model-ready representation."""
     review_id: str = Field(min_length=1)
     review_text_raw: str = ""
     review_text_normalized: str = ""
+    platform: str | None = None
     star_rating: int | None = Field(default=None, ge=1, le=5)
     posted_at: datetime | None = None
+    collection_date: datetime | None = None
     product_id: str | None = None
+    product_name: str | None = None
+    source_url: str | None = None
+    variant_id: str | None = None
     seller_id: str | None = None
     reviewer_id_hash: str | None = None
     helpful_votes: int | None = Field(default=None, ge=0)
@@ -75,10 +97,19 @@ class NormalizedReviewRecord(DataModel):
     has_media: bool | None = None
     review_image_uris: list[str] = Field(default_factory=list)
     seller_product_uris: list[str] = Field(default_factory=list)
+
+    image_comparison_status: ImageComparisonStatus = ImageComparisonStatus.NOT_CHECKED
+    image_similarity_score: float | None = Field(default=None, ge=-1.0, le=1.0)
+    best_review_image_uri: str | None = None
+    best_seller_image_uri: str | None = None
+    image_comparison_model: str | None = None
+    image_comparison_notes: str | None = None
     
     source: ReviewSource = ReviewSource.UNKNOWN
     source_dataset: str | None = None
     source_label: str | None = None
+    source_record_id: str | None = None
+    original_split: str | None = None
 
 
 class SourceLabelMapping(DataModel):

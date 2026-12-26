@@ -1,11 +1,10 @@
-"""Local annotation web app; opens directly, with optional --require-login."""
+"""Local annotation web app with named annotators and no password login."""
 from __future__ import annotations
-import argparse, csv, getpass, hashlib, hmac, io, json, re, secrets, sqlite3, sys, time, unicodedata
+import argparse, csv, hashlib, hmac, io, json, re, secrets, sqlite3, unicodedata
 from collections import defaultdict
 from contextlib import contextmanager
 from datetime import datetime, timezone
 from difflib import SequenceMatcher
-from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlparse, parse_qs
@@ -15,20 +14,10 @@ from reviewguard.src_data.workbook_headers import HEADER_MAP, OPTIONAL_ANNOTATIO
 from reviewguard.src_data.collection_store import initialize_catalog, resolve_product, product_fields, merged_export, merged_records, collection_xlsx, write_atomic
 ROOT=Path(__file__).resolve().parents[1]
 DB=ROOT/'data/interim/annotation_shared.sqlite3'
-REQUIRE_LOGIN=False
 LOCAL_CSRF=secrets.token_urlsafe(32)
 
 def annotator_names(c):
-    names=[r['name'] for r in c.execute('SELECT name FROM users ORDER BY rowid')]
-    if not names:
-        for row in c.execute('SELECT doc FROM reviews ORDER BY rowid'):
-            doc=json.loads(row['doc'])
-            for name in [doc['collector'], *doc['annotations']]:
-                if name not in names:names.append(name)
-    for name in ['nguoi_1','nguoi_2']:
-        if len(names)>=2:break
-        if name not in names:names.append(name)
-    return names
+    return [r['name'] for r in c.execute('SELECT name FROM annotators ORDER BY rowid')]
 
 def now(): return datetime.now(timezone.utc).isoformat()
 @contextmanager
@@ -43,133 +32,23 @@ def connect():
 def initialize():
     DB.parent.mkdir(parents=True,exist_ok=True)
     with connect() as c:
-        c.executescript('''CREATE TABLE IF NOT EXISTS users(name TEXT PRIMARY KEY,salt TEXT,hash TEXT,admin INTEGER);
-CREATE TABLE IF NOT EXISTS sessions(token TEXT PRIMARY KEY,name TEXT,csrf TEXT,expires REAL);
+        c.executescript('''CREATE TABLE IF NOT EXISTS annotators(name TEXT PRIMARY KEY);
 CREATE TABLE IF NOT EXISTS reviews(id TEXT PRIMARY KEY,version INTEGER,doc TEXT);
 CREATE TABLE IF NOT EXISTS history(seq INTEGER PRIMARY KEY AUTOINCREMENT,at TEXT,actor TEXT,kind TEXT,target TEXT,payload TEXT);
-CREATE TABLE IF NOT EXISTS runs(id TEXT PRIMARY KEY,snapshot TEXT,result TEXT);
-CREATE TABLE IF NOT EXISTS attempts(ip TEXT PRIMARY KEY,count INTEGER,until REAL);''')
+CREATE TABLE IF NOT EXISTS runs(id TEXT PRIMARY KEY,snapshot TEXT,result TEXT);''')
+        # Preserve old attribution, without reading passwords or using old sessions.
+        if c.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='users'").fetchone():
+            c.execute('INSERT OR IGNORE INTO annotators(name) SELECT name FROM users ORDER BY rowid')
+        for row in c.execute('SELECT doc FROM reviews ORDER BY rowid'):
+            doc=json.loads(row['doc'])
+            for name in [doc['collector'], *doc['annotations']]:
+                c.execute('INSERT OR IGNORE INTO annotators VALUES(?)',(name,))
+        for name in ['nguoi_1','nguoi_2']:
+            if len(annotator_names(c))>=2:break
+            c.execute('INSERT OR IGNORE INTO annotators VALUES(?)',(name,))
         initialize_catalog(c)
 
-def password_hash(password,salt):return hashlib.pbkdf2_hmac('sha256',password.encode(),bytes.fromhex(salt),600000).hex()
 
-
-def validate_credentials(name, password):
-    if not re.fullmatch(r'[A-Za-z0-9_-]{2,40}', name):
-        raise ValueError('Tên tài khoản cần 2–40 chữ Latin, số, dấu _ hoặc -.')
-    if len(password) < 12:
-        raise ValueError('Mật khẩu cần ít nhất 12 ký tự.')
-
-
-def create_accounts(accounts):
-    if len(accounts) != 2 or len({name for name, _ in accounts}) != 2:
-        raise ValueError('Cần hai tài khoản có tên khác nhau.')
-    for name, password in accounts:
-        validate_credentials(name, password)
-    with connect() as c:
-        c.execute('BEGIN IMMEDIATE')
-        if c.execute('SELECT count(*) FROM users').fetchone()[0]:
-            raise ValueError('Đã có tài khoản. Dùng --reset-password TEN_TAI_KHOAN --password-window để đặt lại mật khẩu; không xóa database.')
-        for name, password in accounts:
-            salt = secrets.token_hex(16)
-            c.execute('INSERT INTO users VALUES(?,?,?,1)', (name, salt, password_hash(password, salt)))
-
-
-def reset_password(name, password):
-    validate_credentials(name, password)
-    with connect() as c:
-        c.execute('BEGIN IMMEDIATE')
-        if not c.execute('SELECT 1 FROM users WHERE name=?', (name,)).fetchone():
-            raise ValueError('Tài khoản không tồn tại. Kiểm tra tên tài khoản và --db.')
-        salt = secrets.token_hex(16)
-        c.execute('UPDATE users SET salt=?,hash=? WHERE name=?', (salt, password_hash(password, salt), name))
-        c.execute('DELETE FROM sessions WHERE name=?', (name,))
-        audit(c, 'local_operator', 'password_reset', name, {'sessions_revoked': True})
-
-
-def read_password(prompt):
-    """Mask Windows console input; never fall back to echoed input in a pipe."""
-    if not sys.stdin.isatty():
-        raise ValueError('Terminal không hỗ trợ nhập mật khẩu. Dùng --setup-window hoặc --reset-password TEN --password-window.')
-    if sys.platform != 'win32':
-        return getpass.getpass(prompt)
-    import msvcrt
-    print(prompt, end='', flush=True)
-    chars = []
-    while True:
-        char = msvcrt.getwch()
-        if char == '\x03':
-            print(); raise KeyboardInterrupt
-        if char in ('\r', '\n'):
-            print(); return ''.join(chars)
-        if char in ('\x00', '\xe0'):
-            msvcrt.getwch(); continue
-        if char == '\b':
-            if chars:
-                chars.pop(); print('\b \b', end='', flush=True)
-        elif char.isprintable():
-            chars.append(char); print('*', end='', flush=True)
-
-
-def prompt_password():
-    while True:
-        password = read_password('Mật khẩu mới (ít nhất 12 ký tự): ')
-        repeated = read_password('Nhập lại mật khẩu: ')
-        if len(password) >= 12 and password == repeated:
-            return password
-        print('Mật khẩu quá ngắn hoặc hai lần nhập khác nhau. Vui lòng nhập lại.')
-
-
-def account_window(reset_name=None):
-    """Local, explicit account setup window; no web registration endpoint."""
-    import tkinter as tk
-    from tkinter import ttk, messagebox
-    window = tk.Tk()
-    window.title('ReviewGuard VN · ' + ('Đặt lại mật khẩu' if reset_name else 'Tạo hai tài khoản'))
-    window.resizable(False, False)
-    frame = ttk.Frame(window, padding=24); frame.pack(fill='both', expand=True)
-    ttk.Label(frame, text='Mật khẩu từ 12 ký tự. Thông tin được lưu trên máy này.').grid(row=0, column=0, columnspan=2, pady=8)
-    entries = []
-    for index in range(1 if reset_name else 2):
-        row = 1 + index * 4
-        fields = []
-        for offset, title in enumerate(['Tên tài khoản', 'Mật khẩu mới', 'Nhập lại mật khẩu']):
-            ttk.Label(frame, text=f'{index+1}. {title}').grid(row=row+offset, column=0, sticky='w', pady=5)
-            field = ttk.Entry(frame, width=34, show='*' if offset else '')
-            field.grid(row=row+offset, column=1, pady=5)
-            fields.append(field)
-        if reset_name:
-            fields[0].insert(0, reset_name); fields[0].configure(state='readonly')
-        entries.append(fields)
-    visible = tk.BooleanVar(value=False)
-    def toggle():
-        for fields in entries:
-            for field in fields[1:]: field.configure(show='' if visible.get() else '*')
-    ttk.Checkbutton(frame, text='Hiện mật khẩu', variable=visible, command=toggle).grid(row=10, column=0, columnspan=2, sticky='w')
-    completed = False
-    def submit():
-        nonlocal completed
-        try:
-            accounts = []
-            for name, password, confirmation in entries:
-                if password.get() != confirmation.get():
-                    raise ValueError('Hai lần nhập mật khẩu chưa giống nhau.')
-                accounts.append((name.get().strip(), password.get()))
-            if reset_name: reset_password(*accounts[0])
-            else: create_accounts(accounts)
-        except ValueError as exc:
-            messagebox.showerror('Chưa lưu được', str(exc), parent=window); return
-        completed = True
-        messagebox.showinfo('Đã lưu', 'Đã lưu tài khoản/mật khẩu. Có thể đóng cửa sổ và khởi động server.', parent=window)
-        window.destroy()
-    ttk.Button(frame, text='Lưu mật khẩu' if reset_name else 'Tạo hai tài khoản', command=submit).grid(row=11, column=0, columnspan=2, pady=16)
-    entries[0][1 if reset_name else 0].focus_set()
-    window.mainloop()
-    return completed
-
-
-class AuthenticationRequired(PermissionError):
-    pass
 def audit(c,user,kind,target,payload):c.execute('INSERT INTO history(at,actor,kind,target,payload) VALUES(?,?,?,?,?)',(now(),user,kind,target,json.dumps(payload,ensure_ascii=False)))
 def all_reviews(c):return [dict(json.loads(r['doc']),version=r['version']) for r in c.execute('SELECT * FROM reviews ORDER BY rowid')]
 def snapshot(docs):return hashlib.sha256(json.dumps([(d['id'],d['version']) for d in docs]).encode()).hexdigest()
@@ -226,10 +105,9 @@ def analyze(docs,threshold=.85,hours=24):
 
 class Handler(BaseHTTPRequestHandler):
     def log_message(self,*args):pass
-    def send(self,status,data,typ='application/json',cookie=None,download=None):
+    def send(self,status,data,typ='application/json',download=None):
         content=json.dumps(data,ensure_ascii=False).encode() if typ=='application/json' else data
         self.send_response(status);self.send_header('Content-Type',typ);self.send_header('Content-Length',str(len(content)));self.send_header('Cache-Control','no-store');self.send_header('X-Content-Type-Options','nosniff');self.send_header('X-Frame-Options','DENY')
-        if cookie:self.send_header('Set-Cookie',cookie)
         if download:self.send_header('Content-Disposition',f'attachment; filename="{download}"')
         self.end_headers();self.wfile.write(content)
     def redirect(self, path):
@@ -238,35 +116,20 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header('Cache-Control', 'no-store')
         self.send_header('Content-Length', '0')
         self.end_headers()
-    def session(self,c):
-        if not REQUIRE_LOGIN:
-            names=annotator_names(c)
-            name=self.headers.get('X-Annotator') or names[0]
-            if name not in names:raise ValueError('Người gán nhãn không hợp lệ. Tải lại trang.')
-            return {'name':name,'admin':True,'csrf':LOCAL_CSRF,'token':''}
-        jar=SimpleCookie();jar.load(self.headers.get('Cookie',''));token=jar.get('session');token=token.value if token else ''
-        r=c.execute('SELECT s.*,u.admin FROM sessions s JOIN users u ON s.name=u.name WHERE token=? AND expires>?',(hashlib.sha256(token.encode()).hexdigest(),time.time())).fetchone()
-        if not r:raise AuthenticationRequired('Phiên đăng nhập đã hết hạn. Hãy đăng nhập lại.')
-        return r
+    def annotator(self,c):
+        names=annotator_names(c)
+        name=self.headers.get('X-Annotator') or names[0]
+        if name not in names:raise ValueError('Người gán nhãn không hợp lệ. Tải lại trang.')
+        return {'name':name,'admin':True,'csrf':LOCAL_CSRF}
     def do_GET(self):
         try:
             path=urlparse(self.path).path
             with connect() as c:
-                if path == '/login':
-                    try:
-                        self.session(c)
-                    except AuthenticationRequired:
-                        return self.send(200,(ROOT/'app/collection/login.template').read_bytes(),'text/html; charset=utf-8')
-                    return self.redirect('/')
                 if path == '/' or path.lower().endswith('.html'):
-                    try:
-                        self.session(c)
-                    except AuthenticationRequired:
-                        return self.redirect('/login')
                     if path != '/': return self.redirect('/')
                     return self.send(200,(ROOT/'app/collection/shared.template').read_bytes(),'text/html; charset=utf-8')
-                u=self.session(c)
-                if path=='/api/me':return self.send(200,{'name':u['name'],'admin':bool(u['admin']),'csrf':u['csrf'],'login_required':REQUIRE_LOGIN,'annotators':annotator_names(c) if not REQUIRE_LOGIN else [u['name']]})
+                u=self.annotator(c)
+                if path=='/api/me':return self.send(200,{'name':u['name'],'admin':bool(u['admin']),'csrf':u['csrf'],'annotators':annotator_names(c)})
                 if path=='/api/reviews':return self.send(200,all_reviews(c))
                 if path=='/api/products':return self.send(200,[dict(row) for row in c.execute('SELECT id,name,source_url,platform,seller_id FROM collection_products ORDER BY rowid DESC')])
                 if path=='/api/history':
@@ -291,20 +154,8 @@ class Handler(BaseHTTPRequestHandler):
             b={} if path=='/api/image' else json.loads(raw)
             with connect() as c:
                 c.execute('BEGIN IMMEDIATE')
-                if path=='/api/login':
-                    ip=self.client_address[0];attempt=c.execute('SELECT * FROM attempts WHERE ip=?',(ip,)).fetchone()
-                    if attempt and attempt['count']>=10 and attempt['until']>time.time():return self.send(429,{'error':'Thử lại sau 5 phút.'})
-                    u=c.execute('SELECT * FROM users WHERE name=?',(b.get('name'),)).fetchone()
-                    if not u or not hmac.compare_digest(password_hash(b.get('password',''),u['salt']),u['hash']):
-                        count=attempt['count']+1 if attempt and attempt['until']>time.time() else 1
-                        c.execute('INSERT OR REPLACE INTO attempts VALUES(?,?,?)',(ip,count,time.time()+300));c.commit();return self.send(401,{'error':'Sai tài khoản hoặc mật khẩu.'})
-                    c.execute('DELETE FROM attempts WHERE ip=?',(ip,));token=secrets.token_urlsafe(32);csrf=secrets.token_urlsafe(24)
-                    c.execute('INSERT INTO sessions VALUES(?,?,?,?)',(hashlib.sha256(token.encode()).hexdigest(),u['name'],csrf,time.time()+8*3600));c.commit()
-                    return self.send(200,{'name':u['name'],'admin':bool(u['admin']),'csrf':csrf},cookie=f'session={token}; HttpOnly; SameSite=Strict; Path=/; Max-Age=28800')
-                u=self.session(c);name=u['name']
+                u=self.annotator(c);name=u['name']
                 if not hmac.compare_digest(self.headers.get('X-CSRF-Token',''),u['csrf']):raise PermissionError('Phiên không hợp lệ. Tải lại trang.')
-                if path=='/api/logout':
-                    c.execute('DELETE FROM sessions WHERE token=?',(u['token'],));c.commit();return self.send(200,{},cookie='session=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0')
                 if path=='/api/image':
                     from PIL import Image
                     im=Image.open(io.BytesIO(raw));im.verify();ext={'JPEG':'jpg','PNG':'png','WEBP':'webp','GIF':'gif'}.get(im.format)
@@ -378,51 +229,24 @@ class Handler(BaseHTTPRequestHandler):
                     write_atomic(p,content)
                     c.commit();return self.send(200,{'path':p.relative_to(ROOT).as_posix(),'csv':content})
                 self.send(404,{'error':'Không tìm thấy.'})
-        except AuthenticationRequired as e:self.send(401,{'error':str(e)})
         except PermissionError as e:self.send(403,{'error':str(e)})
         except (ValueError,KeyError,TypeError,StopIteration) as e:self.send(400,{'error':str(e)})
         except Exception:self.send(500,{'error':'Lỗi xử lý máy chủ. Kiểm tra dữ liệu và thử lại.'})
 
 def main():
-    global DB, REQUIRE_LOGIN
+    global DB
     parser=argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--require-login',action='store_true',help='Enable the optional legacy password login.')
-    mode=parser.add_mutually_exclusive_group()
-    mode.add_argument('--setup',action='store_true',help='Create two accounts in the terminal (masked input).')
-    mode.add_argument('--setup-window',action='store_true',help='Create two accounts using a local password window.')
-    mode.add_argument('--reset-password',metavar='USERNAME',help='Reset a local account without deleting reviews.')
-    parser.add_argument('--password-window',action='store_true',help='Use a local window with --reset-password.')
-    parser.add_argument('--host',default='127.0.0.1');parser.add_argument('--port',type=int,default=8765);parser.add_argument('--db',type=Path,default=DB)
+    parser.add_argument('--host',default='127.0.0.1')
+    parser.add_argument('--port',type=int,default=8765)
+    parser.add_argument('--db',type=Path,default=DB)
     args=parser.parse_args()
-    if args.password_window and not args.reset_password:parser.error('--password-window requires --reset-password USERNAME')
-    REQUIRE_LOGIN=args.require_login
-    if not REQUIRE_LOGIN and args.host not in {'127.0.0.1','localhost','::1'}:parser.error('Chế độ không đăng nhập chỉ chạy trên localhost. Dùng --require-login nếu mở qua mạng.')
-    DB=args.db;initialize()
-    if args.setup or args.setup_window:
-        with connect() as c:
-            if c.execute('SELECT count(*) FROM users').fetchone()[0]:raise SystemExit('Đã có tài khoản. Dùng --reset-password TEN --password-window; không xóa database.')
-        if args.setup_window:
-            if not account_window():print('Đã hủy, không tạo tài khoản.');return
-        else:
-            accounts=[]
-            for i in range(2):
-                while True:
-                    name=input(f'Tên người gán nhãn {i+1}: ').strip()
-                    if re.fullmatch(r'[A-Za-z0-9_-]{2,40}',name) and name not in [n for n,_ in accounts]:break
-                    print('Tên phải khác nhau, gồm 2–40 chữ Latin, số, _ hoặc -.')
-                accounts.append((name,prompt_password()))
-            create_accounts(accounts)
-        print('Đã tạo hai tài khoản. Chạy lại lệnh không kèm --setup/--setup-window.');return
-    if args.reset_password:
-        if args.password_window:
-            if not account_window(args.reset_password):print('Đã hủy, mật khẩu không thay đổi.');return
-        else:reset_password(args.reset_password,prompt_password())
-        print('Đã đặt lại mật khẩu và thu hồi phiên đăng nhập cũ. Review được giữ nguyên.');return
-    with connect() as c:
-        if REQUIRE_LOGIN and c.execute('SELECT count(*) FROM users').fetchone()[0]!=2:raise SystemExit('Chưa có đủ hai tài khoản. Chạy --setup-window để tạo tài khoản.')
+    if args.host not in {'127.0.0.1','localhost'}:
+        parser.error('Web không đăng nhập chỉ chạy trên localhost (127.0.0.1).')
+    DB=args.db
+    initialize()
     print(f'Open http://{args.host}:{args.port} (shared database: {DB})',flush=True)
     ThreadingHTTPServer((args.host,args.port),Handler).serve_forever()
 if __name__=='__main__':
     try:main()
     except ValueError as exc:raise SystemExit(str(exc))
-    except (KeyboardInterrupt,EOFError):raise SystemExit('Đã dừng. Nếu không nhập được mật khẩu trong terminal, dùng --setup-window.')
+    except (KeyboardInterrupt,EOFError):raise SystemExit('Đã dừng.')

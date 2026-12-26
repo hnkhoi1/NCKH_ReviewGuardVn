@@ -1,4 +1,5 @@
-# Web demo (placeholder)
+# Web ReviewGuard VN
 
-Planned for 05/2027: a Streamlit (or similar) app that analyses a single review or a product's review set,
-flags suspicious reviews and clusters, and shows the explanation (SHAP values, similar reviews, reason codes).
+Chạy `python scripts/serve_annotation.py` tại thư mục gốc dự án, mở http://127.0.0.1:8765. Không có đăng nhập hoặc mật khẩu. Chọn người gán nhãn trên thanh công cụ; lựa chọn này dùng ghi nhận tác giả, không xác thực danh tính.
+
+Xem [hướng dẫn sử dụng](collection/SHARED.md). Khởi động lại server và Ctrl+F5 sau cập nhật. Các file HTML chỉ mở web trên server, không phải ứng dụng offline.
