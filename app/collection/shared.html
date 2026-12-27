@@ -1,1 +1,304 @@
-<!doctype html><html lang="vi"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>ReviewGuard VN · Thu thập review</title><style>body{font:16px system-ui;background:#f3f6fa;color:#173b4b;max-width:660px;margin:12vh auto;padding:25px}a{color:#126b69}code{overflow-wrap:anywhere}</style></head><body><h1>ReviewGuard VN</h1><p>Ứng dụng mở trực tiếp trên máy chủ nội bộ. Trang HTML này không chứa chức năng thu thập hay dữ liệu review.</p><p><a id="login" href="http://127.0.0.1:8765/">Mở web thu thập</a></p><p>Nếu máy chủ chưa chạy, mở PowerShell tại dự án và chạy:</p><pre><code>.\.venv\Scripts\python.exe scripts/serve_annotation.py</code></pre><p>Nếu dùng máy chủ khác hoặc cổng khác, hãy mở địa chỉ máy chủ đó rồi mở trang chủ.</p><script>if(location.protocol==='http:'||location.protocol==='https:'){if(location.port==='8765')location.replace('/')}else if(location.protocol==='file:'){location.replace('http://127.0.0.1:8765/')}</script></body></html>
+<!doctype html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>ReviewGuard VN · Thu thập review</title>
+  <style>
+    :root {
+      --bg: #f3f6fa;
+      --surface: #ffffff;
+      --text: #173b4b;
+      --muted: #526a76;
+      --accent: #126b69;
+      --accent-hover: #0d5452;
+      --accent-soft: #e6f2f1;
+      --border: #d9e4ec;
+      --code-bg: #102530;
+      --code-bar: #16313f;
+      --code-text: #eaf4f7;
+    }
+
+    * {
+      box-sizing: border-box;
+    }
+
+    body {
+      margin: 0;
+      min-height: 100vh;
+      padding: 24px;
+      display: grid;
+      place-items: center;
+      font: 15px/1.6 system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      color: var(--text);
+      background:
+        radial-gradient(circle at 15% 15%, #e2f0f2 0%, transparent 45%),
+        radial-gradient(circle at 85% 85%, #e4ecf5 0%, transparent 45%),
+        var(--bg);
+    }
+
+    .card {
+      width: 100%;
+      max-width: 560px;
+      padding: 32px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 18px;
+      box-shadow:
+        0 1px 2px rgba(23, 59, 75, 0.04),
+        0 14px 36px rgba(23, 59, 75, 0.08);
+    }
+
+    .header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      margin-bottom: 18px;
+    }
+
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+    }
+
+    .logo {
+      width: 42px;
+      height: 42px;
+      display: grid;
+      place-items: center;
+      flex-shrink: 0;
+      border-radius: 12px;
+      background: var(--accent-soft);
+      color: var(--accent);
+    }
+
+    h1 {
+      margin: 0;
+      font-size: 1.45rem;
+      font-weight: 700;
+      letter-spacing: -0.02em;
+      line-height: 1.2;
+    }
+
+    .badge {
+      padding: 4px 10px;
+      border-radius: 999px;
+      background: var(--accent-soft);
+      color: var(--accent);
+      font-size: 0.78rem;
+      font-weight: 600;
+      white-space: nowrap;
+    }
+
+    .desc {
+      margin: 0 0 22px;
+      color: var(--muted);
+    }
+
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      padding: 12px 20px;
+      border-radius: 10px;
+      background: var(--accent);
+      color: #ffffff;
+      font-weight: 600;
+      text-decoration: none;
+      transition: background-color 0.15s ease, transform 0.12s ease, box-shadow 0.15s ease;
+      box-shadow: 0 2px 6px rgba(18, 107, 105, 0.2);
+    }
+
+    .btn:hover {
+      background: var(--accent-hover);
+      transform: translateY(-1px);
+      box-shadow: 0 6px 14px rgba(18, 107, 105, 0.24);
+    }
+
+    .btn:active {
+      transform: translateY(0);
+    }
+
+    .btn:focus-visible,
+    .copy-btn:focus-visible {
+      outline: 3px solid rgba(18, 107, 105, 0.35);
+      outline-offset: 2px;
+    }
+
+    .divider {
+      border: 0;
+      border-top: 1px solid var(--border);
+      margin: 26px 0 20px;
+    }
+
+    .label {
+      margin: 0 0 10px;
+      font-size: 0.92rem;
+      font-weight: 600;
+      color: var(--text);
+    }
+
+    .terminal {
+      border-radius: 12px;
+      overflow: hidden;
+      background: var(--code-bg);
+      border: 1px solid rgba(255, 255, 255, 0.06);
+    }
+
+    .terminal-bar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 8px 12px;
+      background: var(--code-bar);
+      color: #a9c3cf;
+      font-size: 0.78rem;
+      font-weight: 500;
+    }
+
+    .copy-btn {
+      appearance: none;
+      border: 1px solid rgba(255, 255, 255, 0.18);
+      background: rgba(255, 255, 255, 0.06);
+      color: #eaf4f7;
+      border-radius: 6px;
+      padding: 4px 10px;
+      font: 500 0.76rem/1 system-ui, sans-serif;
+      cursor: pointer;
+      transition: background-color 0.15s ease, border-color 0.15s ease;
+    }
+
+    .copy-btn:hover {
+      background: rgba(255, 255, 255, 0.14);
+    }
+
+    .copy-btn.is-copied {
+      background: var(--accent);
+      border-color: var(--accent);
+      color: #ffffff;
+    }
+
+    pre {
+      margin: 0;
+      padding: 14px 16px;
+      overflow-x: auto;
+    }
+
+    code {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
+      font-size: 0.88rem;
+      color: var(--code-text);
+      overflow-wrap: anywhere;
+    }
+
+    .note {
+      margin: 16px 0 0;
+      font-size: 0.86rem;
+      color: var(--muted);
+    }
+
+    @media (max-width: 520px) {
+      .card {
+        padding: 24px 20px;
+      }
+
+      .header {
+        flex-direction: column;
+        align-items: flex-start;
+      }
+
+      .btn {
+        width: 100%;
+      }
+    }
+  </style>
+</head>
+<body>
+  <main class="card">
+    <div class="header">
+      <div class="brand">
+        <div class="logo" aria-hidden="true">
+          <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M12 3l7 3v5c0 4.8-3 8.9-7 10-4-1.1-7-5.2-7-10V6l7-3z" />
+            <path d="M9 12l2 2 4-4" />
+          </svg>
+        </div>
+        <h1>ReviewGuard VN</h1>
+      </div>
+      <span class="badge">Nội bộ</span>
+    </div>
+
+    <p class="desc">Ứng dụng mở trực tiếp trên máy chủ nội bộ. Trang HTML này không chứa chức năng thu thập hay dữ liệu review.</p>
+
+    <a id="login" class="btn" href="http://127.0.0.1:8765/">
+      <span>Mở web thu thập</span>
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <path d="M5 12h14" />
+        <path d="M13 6l6 6-6 6" />
+      </svg>
+    </a>
+
+    <hr class="divider">
+
+    <p class="label">Nếu máy chủ chưa chạy, mở PowerShell tại dự án và chạy:</p>
+    <div class="terminal">
+      <div class="terminal-bar">
+        <span>PowerShell</span>
+        <button id="copy-cmd" type="button" class="copy-btn">Sao chép</button>
+      </div>
+      <pre><code id="cmd">.\.venv\Scripts\python.exe scripts/serve_annotation.py</code></pre>
+    </div>
+
+    <p class="note">Nếu dùng máy chủ khác hoặc cổng khác, hãy mở địa chỉ máy chủ đó rồi mở trang chủ.</p>
+  </main>
+
+  <script>
+    const copyBtn = document.getElementById('copy-cmd');
+    const cmdEl = document.getElementById('cmd');
+
+    if (copyBtn && cmdEl) {
+      copyBtn.addEventListener('click', async () => {
+        const text = cmdEl.textContent.trim();
+        const original = copyBtn.textContent;
+        let copied = false;
+
+        try {
+          await navigator.clipboard.writeText(text);
+          copied = true;
+        } catch (_) {
+          const textarea = document.createElement('textarea');
+          textarea.value = text;
+          textarea.style.position = 'fixed';
+          textarea.style.opacity = '0';
+          document.body.appendChild(textarea);
+          textarea.select();
+          try {
+            copied = document.execCommand('copy');
+          } catch (__) {
+            copied = false;
+          }
+          textarea.remove();
+        }
+
+        copyBtn.textContent = copied ? 'Đã sao chép' : 'Lỗi sao chép';
+        copyBtn.classList.toggle('is-copied', copied);
+        setTimeout(() => {
+          copyBtn.textContent = original;
+          copyBtn.classList.remove('is-copied');
+        }, 1800);
+      });
+    }
+
+    if (location.protocol === 'http:' || location.protocol === 'https:') {
+      if (location.port === '8765') {
+        location.replace('/');
+      }
+    } else if (location.protocol === 'file:') {
+      location.replace('http://127.0.0.1:8765/');
+    }
+  </script>
+</body>
+</html>
