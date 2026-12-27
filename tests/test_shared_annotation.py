@@ -37,7 +37,19 @@ def app(tmp_path, monkeypatch):
             self.csrf = ''
             self.actor = ''
             self.opener = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()))
+        def upload(self, draft, role='product', color='blue'):
+            from PIL import Image
+            image = io.BytesIO()
+            Image.new('RGB',(12,12),color).save(image,format='PNG')
+            status, result = self.call('/api/image?role='+role+'&draft='+draft,image.getvalue(),raw=True)
+            assert status == 200, result
+            return result['path']
         def call(self, path, body=None, raw=False):
+            # Existing flow tests provide a product image unless explicitly testing absence.
+            if path == '/api/review' and 'seller_product_uris' not in body['review'] and self.csrf != 'invalid':
+                import copy
+                body=copy.deepcopy(body)
+                body['review']['seller_product_uris'] = [self.upload(body['id'])] if 'version' not in body else []
             data = body if raw else json.dumps(body).encode() if body is not None else None
             req = urllib.request.Request(f'http://127.0.0.1:{httpd.server_port}' + path, data=data,
                 headers={'Content-Type': 'application/octet-stream' if raw else 'application/json', 'X-CSRF-Token': self.csrf, 'X-Annotator': self.actor})
@@ -52,6 +64,9 @@ def app(tmp_path, monkeypatch):
         def page(self, path='/'):
             with self.opener.open(f'http://127.0.0.1:{httpd.server_port}'+path) as r:
                 return r.read().decode('utf-8')
+        def image(self, uri):
+            with self.opener.open(f'http://127.0.0.1:{httpd.server_port}/media/'+uri.removeprefix('../../')) as r:
+                return r.read()
         def xlsx(self):
             req=urllib.request.Request(f'http://127.0.0.1:{httpd.server_port}/api/export-xlsx',data=b'{}',headers={'Content-Type':'application/json','X-CSRF-Token':self.csrf,'X-Annotator':self.actor})
             with self.opener.open(req) as response:
@@ -65,7 +80,7 @@ def app(tmp_path, monkeypatch):
 
 
 def new_review(i, **extra):
-    return {'id': f'rv-test-{i}', 'product_url':'https://shopee.vn/product/456/123', 'product_name':'Áo khoác da', 'review': {'review_text': 'Sản phẩm rất tốt, áo khoác đẹp và vừa vặn.', 'platform': 'shopee', 'product_id': '123', 'seller_id': '456', 'posted_at': f'2026-12-01T0{i}:00:00+07:00', 'star_rating': 5}, 'main_label': 'trustworthy', 'sub_labels': [], 'confidence': .8, 'notes': 'Đã xem nguồn', **extra}
+    return {'id': f'cus-{i+1}-1', 'product_url':'https://shopee.vn/product/456/123', 'product_name':'Áo khoác da', 'review': {'review_text': 'Sản phẩm rất tốt, áo khoác đẹp và vừa vặn.', 'platform': 'shopee', 'product_id': '123', 'seller_id': '456', 'posted_at': f'2026-12-01T0{i}:00:00+07:00', 'star_rating': 5}, 'main_label': 'trustworthy', 'sub_labels': [], 'confidence': .8, 'notes': 'Đã xem nguồn', **extra}
 
 
 def test_server_assigns_unique_stable_product_ids(app):
@@ -125,14 +140,14 @@ def test_wide_utf8_export_preserves_old_rows_and_two_labels(app):
     text='Áo khoác đẹp, đường may chắc chắn.\nMàu đen đúng mô tả 😀'
     data['review']['review_text']=text
     assert a.call('/api/review',data)[0]==200
-    assert b.call('/api/annotate',dict(id='rv-test-0',version=1,main_label='suspicious',sub_labels=['media_product_mismatch'],confidence=0,notes='Ảnh không khớp'))[0]==200
-    assert b.call('/api/finalize',dict(id='rv-test-0',version=2,main_label='trustworthy',sub_labels=[],confidence=.9,verified=True,notes='Đã đối chiếu lại nguồn'))[0]==200
+    assert b.call('/api/annotate',dict(id='cus-1-1',version=1,main_label='suspicious',sub_labels=['media_product_mismatch'],confidence=0,notes='Ảnh không khớp'))[0]==200
+    assert b.call('/api/finalize',dict(id='cus-1-1',version=2,main_label='trustworthy',sub_labels=[],confidence=.9,verified=True,notes='Đã đối chiếu lại nguồn'))[0]==200
     status,out=a.call('/api/export',{})
     assert status==200
     assert path.read_bytes().startswith(b'\xef\xbb\xbf')
     rows=read_annotation_file(path)
     assert len(rows)==2
-    row=next(r for r in rows if r['Mã đánh giá']=='rv-test-0')
+    row=next(r for r in rows if r['Mã đánh giá']=='cus-1-1')
     assert row['Văn bản đánh giá đã xác nhận']==text
     assert row['Nhãn chính']=='trustworthy'
     assert row['Nhãn chính người thứ hai']=='suspicious'
@@ -215,8 +230,8 @@ def test_xlsx_download_keeps_unicode_two_annotations_final_and_legacy(app):
     review_text='=Áo khoác đẹp, đường may chắc chắn.\nMàu đen đúng mô tả — rất hài lòng 😀'
     payload['review']['review_text']=review_text
     assert a.call('/api/review',payload)[0]==200
-    assert b.call('/api/annotate',dict(id='rv-test-0',version=1,main_label='suspicious',sub_labels=['media_product_mismatch','off_topic'],confidence=0,notes='Ảnh không khớp màu áo.'))[0]==200
-    assert b.call('/api/finalize',dict(id='rv-test-0',version=2,main_label='trustworthy',sub_labels=[],confidence=.9,verified=True,notes='Đã kiểm tra lại: khác ánh sáng.'))[0]==200
+    assert b.call('/api/annotate',dict(id='cus-1-1',version=1,main_label='suspicious',sub_labels=['media_product_mismatch','off_topic'],confidence=0,notes='Ảnh không khớp màu áo.'))[0]==200
+    assert b.call('/api/finalize',dict(id='cus-1-1',version=2,main_label='trustworthy',sub_labels=[],confidence=.9,verified=True,notes='Đã kiểm tra lại: khác ánh sáng.'))[0]==200
     headers,content=a.xlsx()
     assert headers['Content-Type']=='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
     assert 'attachment' in headers['Content-Disposition'] and '.xlsx' in headers['Content-Disposition']
@@ -226,7 +241,7 @@ def test_xlsx_download_keeps_unicode_two_annotations_final_and_legacy(app):
     assert len(records)==2
     legacy=next(r for r in records if r['Mã đánh giá']=='old')
     assert legacy['Mã sản phẩm nội bộ']=='001234567890123456789'
-    current=next(r for r in records if r['Mã đánh giá']=='rv-test-0')
+    current=next(r for r in records if r['Mã đánh giá']=='cus-1-1')
     assert current['Văn bản đánh giá đã xác nhận']==review_text
     assert current['Nhãn chính']=='trustworthy' and current['Mã người gán nhãn']=='alice'
     assert current['Nhãn chính người thứ hai']=='suspicious' and current['Mã người gán nhãn thứ hai']=='bob'
@@ -268,7 +283,7 @@ def test_shared_flow_and_export(app):
     for i in range(3): assert a.call('/api/review', new_review(i))[0] == 200
     assert len(b.call('/api/reviews')[1]) == 3
     assert b.call('/api/review', new_review(0, version=1))[0] == 403
-    decision = dict(id='rv-test-0', version=1, main_label='suspicious', sub_labels=['spam_advertising'], confidence=.9, notes='Đã đối chiếu nguồn', verified=True)
+    decision = dict(id='cus-1-1', version=1, main_label='suspicious', sub_labels=['spam_advertising'], confidence=.9, notes='Đã đối chiếu nguồn', verified=True)
     assert a.call('/api/finalize', decision)[0] == 403
     assert b.call('/api/finalize', dict(decision, verified=False))[0] == 400
     assert b.call('/api/annotate', dict(decision, confidence=1.5))[0] == 400
@@ -293,9 +308,9 @@ def test_shared_flow_and_export(app):
     assert len(imported.reviews) == 3
     assert len(imported.annotations) == 4
     assert len(imported.adjudications) == 1
-    assert b.call('/api/reopen', dict(id='rv-test-0', version=2, notes='Kiểm tra lại'))[0] == 200
+    assert b.call('/api/reopen', dict(id='cus-1-1', version=2, notes='Kiểm tra lại'))[0] == 200
     assert a.call('/api/group-decision', choice)[0] == 409
-    assert len(a.call('/api/history?id=rv-test-0')[1]) == 3
+    assert len(a.call('/api/history?id=cus-1-1')[1]) == 3
     assert a.call('/api/logout', {})[0] == 404
     assert a.call('/api/reviews')[0] == 200
 
@@ -305,7 +320,7 @@ def test_upload_and_csrf(app):
     Client, root = app
     a = Client(); a.select('alice')
     buf = io.BytesIO(); Image.new('RGB', (8,8), 'blue').save(buf, format='PNG')
-    status, out = a.call('/api/image?role=review', buf.getvalue(), raw=True)
+    status, out = a.call('/api/image?role=review&draft=upload-test', buf.getvalue(), raw=True)
     assert status == 200
     assert (root / out['path'].removeprefix('../../')).exists()
     assert a.call('/api/image?role=../../', buf.getvalue(), raw=True)[0] == 400
@@ -384,7 +399,7 @@ def test_direct_ui_two_annotators_no_reasons_and_excel(app, monkeypatch):
     assert a.call('/api/review', payload)[0] == 200
     assert a.call('/api/review', new_review(1))[0] == 200
     assert a.call('/api/review', new_review(2))[0] == 200
-    decision = dict(id='rv-test-0',version=1,main_label='trustworthy',sub_labels=[],verified=True)
+    decision = dict(id='cus-1-1',version=1,main_label='trustworthy',sub_labels=[],verified=True)
     assert b.call('/api/annotate', decision)[0] == 200
     assert b.call('/api/finalize', dict(decision,version=2))[0] == 200
     doc = a.call('/api/reviews')[1][0]
@@ -395,7 +410,7 @@ def test_direct_ui_two_annotators_no_reasons_and_excel(app, monkeypatch):
     workbook = load_workbook(io.BytesIO(content))
     assert workbook.active.max_row == 4
     workbook.close()
-    assert b.call('/api/reopen', dict(id='rv-test-0',version=3))[0] == 200
+    assert b.call('/api/reopen', dict(id='cus-1-1',version=3))[0] == 200
     status, run = a.call('/api/analyze', {})
     assert status == 200 and run['result']['groups']
     g = run['result']['groups'][0]
@@ -404,7 +419,7 @@ def test_direct_ui_two_annotators_no_reasons_and_excel(app, monkeypatch):
     update = new_review(1, version=1)
     update.pop('notes')
     assert a.call('/api/review',update)[0] == 200
-    doc = next(d for d in a.call('/api/reviews')[1] if d['id']=='rv-test-1')
+    doc = next(d for d in a.call('/api/reviews')[1] if d['id']=='cus-2-1')
     assert doc['annotations']['alice']['label']['notes'] == 'Đã xem nguồn'
     a.csrf = 'bad-token'
     assert a.call('/api/analyze', {})[0] == 403
@@ -421,3 +436,113 @@ def test_direct_mode_starts_without_accounts(app, monkeypatch):
     client.csrf = me['csrf']
     assert client.call('/api/review', new_review(0))[0] == 200
     assert client.call('/api/me')[1]['annotators'] == ['nguoi_1','nguoi_2']
+
+
+def test_image_names_follow_review_numbers_including_missing_images(app):
+    Client, root = app
+    a = Client(); a.select('alice')
+    first = new_review(0)
+    first['review']['seller_product_uris'] = [a.upload(first['id'])]
+    first['review']['review_image_uris'] = [a.upload(first['id'],'review'),a.upload(first['id'],'review','red')]
+    status, result = a.call('/api/review',first)
+    assert status == 200, result
+    assert result['id'] == 'cus-1-1'
+    docs = a.call('/api/reviews')[1]
+    pid = docs[0]['review']['product_id']
+    assert docs[0]['review']['review_image_uris'] == ['../../cus_img/cus-1-1.png','../../cus_img/2/cus-1-1.png']
+    assert docs[0]['review']['seller_product_uris'] == ['../../product_img/product-1.png']
+    second = new_review(1,existing_product_id=pid)
+    second['review']['seller_product_uris'] = []  # Reuse the first product's gallery.
+    second['review']['review_image_uris'] = [a.upload(second['id'],'review')]
+    assert a.call('/api/review',second)[1]['id'] == 'cus-2-1'
+    third = new_review(2,product_url='https://shopee.vn/product/456/789')
+    third['review']['seller_product_uris'] = [a.upload(third['id'])]
+    third['review']['review_image_uris'] = []
+    assert a.call('/api/review',third)[1]['id'] == 'cus-3-2'
+    server.initialize()  # Restart must not consume numbers for existing records.
+    server.initialize()
+    pid2 = a.call('/api/reviews')[1][2]['review']['product_id']
+    fourth = new_review(3,existing_product_id=pid2)
+    fourth['review']['seller_product_uris'] = []
+    fourth['review']['review_image_uris'] = [a.upload(fourth['id'],'review')]
+    assert a.call('/api/review',fourth)[1]['id'] == 'cus-4-2'
+    docs = a.call('/api/reviews')[1]
+    assert docs[2]['review']['image_comparison_status'] == 'no_review_image'
+    assert docs[2]['review']['image_similarity_score'] is None
+    assert docs[3]['review']['review_image_uris'] == ['../../cus_img/cus-4-2.png']
+    assert docs[3]['review']['seller_product_uris'] == ['../../product_img/product-2.png']
+    assert docs[3]['review']['image_similarity_score'] == 1
+    assert not list((root/'cus_img').rglob('cus-3-2.*'))
+    for d in docs:
+        for field in ['review_image_uris','seller_product_uris']:
+            for uri in d['review'][field]:
+                assert (root/'data/raw'/uri).is_file()
+                assert a.image(uri).startswith(b'\x89PNG')
+    # A retry of a saved draft must not create a second review.
+    assert a.call('/api/review',third)[0] == 409
+    assert len(a.call('/api/reviews')[1]) == 4
+    _, data = a.xlsx()
+    target = root/'data/raw/export.xlsx';target.write_bytes(data)
+    imported = import_rows(read_annotation_file(target))
+    assert not [i for i in imported.issues if i.severity=='error']
+    assert imported.reviews[3].review_number == 4
+    assert imported.reviews[3].product_number == 2
+
+
+def test_required_product_image_and_rollback_and_upload_binding(app):
+    Client, root = app
+    a,b = Client(),Client(); a.select('alice');b.select('bob')
+    payload=new_review(0)
+    payload['review']['seller_product_uris']=[]
+    assert a.call('/api/review',payload)[0] == 400
+    assert a.call('/api/products')[1] == []
+    photo=a.upload(payload['id'])
+    payload['review']['seller_product_uris']=[photo]
+    assert b.call('/api/review',payload)[0] == 400  # Another person's staged image.
+    payload['review']['review_image_uris']=['../../cus_img/not-owned.png']
+    assert a.call('/api/review',payload)[0] == 400
+    assert not list((root/'product_img').rglob('product-*.png'))
+    payload['review']['review_image_uris']=[]
+    assert a.call('/api/review',payload)[1]['id'] == 'cus-1-1'
+    other=new_review(1,product_url='https://shopee.vn/product/456/789')
+    other['review']['seller_product_uris']=['../../product_img/product-1.png']
+    assert a.call('/api/review',other)[0] == 400
+    from reviewguard.src_data.media_store import local_path
+    with pytest.raises(ValueError):local_path(root,'../../cus_img/../../secrets.png')
+
+
+def test_simultaneous_saves_allocate_unique_numbers(app):
+    from concurrent.futures import ThreadPoolExecutor
+    Client, _ = app
+    a,b=Client(),Client();a.select('alice');b.select('bob')
+    one,two=new_review(0),new_review(1)
+    one['id'],two['id']='draft-a','draft-b'
+    one['review']['seller_product_uris']=[a.upload(one['id'])]
+    two['review']['seller_product_uris']=[b.upload(two['id'])]
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        futures=[pool.submit(client.call,'/api/review',data) for client,data in [(a,one),(b,two)]]
+        results=[future.result() for future in futures]
+    assert all(status==200 for status,_ in results), results
+    assert {body['id'] for _,body in results} == {'cus-1-1','cus-2-1'}
+    docs=a.call('/api/reviews')[1]
+    paths=[d['review']['seller_product_uris'][0] for d in docs]
+    assert len(set(paths)) == 1
+    assert all(Path(path).name=='product-1.png' for path in paths)
+
+
+def test_product_dedup_reuses_only_same_product(app):
+    Client, root=app
+    a=Client();a.select('alice')
+    for i,color in enumerate(['blue','blue','red']):
+        body=new_review(i)
+        body['review']['seller_product_uris']=[a.upload(body['id'],color=color)]
+        status,result=a.call('/api/review',body)
+        assert status==200,result
+        assert result['reused_product_images']==(1 if i==1 else 0)
+    docs=a.call('/api/reviews')[1]
+    assert docs[0]['review']['seller_product_uris']==docs[1]['review']['seller_product_uris']
+    assert docs[2]['review']['seller_product_uris']!=docs[0]['review']['seller_product_uris']
+    assert len(list((root/'product_img').rglob('*.png')))==2
+    other=new_review(3,product_url='https://shopee.vn/product/456/789')
+    status,result=a.call('/api/review',other)
+    assert status==200 and result['reused_product_images']==0

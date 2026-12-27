@@ -1,3 +1,5 @@
+> **Ảnh cập nhật 27/12/2026:** review mới dùng mã `cus-<số review>-<số sản phẩm>`, ảnh sản phẩm dùng tên `product-<số sản phẩm>`. Ảnh review tùy chọn, ảnh sản phẩm bắt buộc (có thể dùng lại). Xem [hướng dẫn ảnh và kiểm thử](docs/IMAGE_COLLECTION.md).
+
 > **Giao diện cập nhật 26/12/2026:** chạy `python scripts/serve_annotation.py`, mở http://127.0.0.1:8765. Đã bỏ hoàn toàn đăng nhập; chọn người gán nhãn trên thanh công cụ để giữ riêng hai bộ nhãn. Bỏ ô lý do/bằng chứng; chỉ có nút **Xuất Excel (.xlsx)**. Nhãn cuối vẫn cần người còn lại xác nhận đã đối chiếu nguồn. Khởi động lại server và Ctrl+F5 sau cập nhật.
 
 # ReviewGuard VN
@@ -75,7 +77,7 @@ Các cột làm việc theo [hướng dẫn điền](docs/huong-dan-dien-self-co
 |---|---|
 | `data/raw/` | Dữ liệu nguồn; không tự ghi đè khi thử code |
 | `data/interim/` | Workbook gán nhãn và kết quả kiểm tra trung gian |
-| `customer_img/`, `product_img/` | Ảnh review và ảnh tham chiếu sản phẩm |
+| `cus_img/`, `product_img/` | Ảnh mới; `customer_img/` được giữ cho dữ liệu cũ |
 | `docs/` | Guideline, hướng dẫn nhập, chính sách dữ liệu, lộ trình |
 | `scripts/` | Kiểm kê/chuẩn hóa dữ liệu, gán mã, xử lý ảnh, nhập/xuất nhãn và server web |
 | `src/reviewguard/models/taxonomy.py` | Định nghĩa nhãn và ràng buộc; không phải mô hình đã huấn luyện |

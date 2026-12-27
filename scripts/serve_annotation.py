@@ -12,6 +12,7 @@ from reviewguard.models.taxonomy import ReviewAnnotation, AdjudicatedLabel
 from reviewguard.src_data.schema import RawReviewRecord
 from reviewguard.src_data.workbook_headers import HEADER_MAP, OPTIONAL_ANNOTATION_HEADERS
 from reviewguard.src_data.collection_store import initialize_catalog, resolve_product, product_fields, merged_export, merged_records, collection_xlsx, write_atomic
+from reviewguard.src_data.media_store import initialize_media, product_number, allocate_review, stage_upload, gallery, finalize_media, local_path
 ROOT=Path(__file__).resolve().parents[1]
 DB=ROOT/'data/interim/annotation_shared.sqlite3'
 LOCAL_CSRF=secrets.token_urlsafe(32)
@@ -47,6 +48,7 @@ CREATE TABLE IF NOT EXISTS runs(id TEXT PRIMARY KEY,snapshot TEXT,result TEXT);'
             if len(annotator_names(c))>=2:break
             c.execute('INSERT OR IGNORE INTO annotators VALUES(?)',(name,))
         initialize_catalog(c)
+        initialize_media(c)
 
 
 def audit(c,user,kind,target,payload):c.execute('INSERT INTO history(at,actor,kind,target,payload) VALUES(?,?,?,?,?)',(now(),user,kind,target,json.dumps(payload,ensure_ascii=False)))
@@ -131,20 +133,22 @@ class Handler(BaseHTTPRequestHandler):
                 u=self.annotator(c)
                 if path=='/api/me':return self.send(200,{'name':u['name'],'admin':bool(u['admin']),'csrf':u['csrf'],'annotators':annotator_names(c)})
                 if path=='/api/reviews':return self.send(200,all_reviews(c))
-                if path=='/api/products':return self.send(200,[dict(row) for row in c.execute('SELECT id,name,source_url,platform,seller_id FROM collection_products ORDER BY rowid DESC')])
+                if path=='/api/products':return self.send(200,[dict(row, product_number=(c.execute('SELECT number FROM media_products WHERE product_id=?',(row['id'],)).fetchone() or [None])[0], seller_product_uris=gallery(c,row['id'])) for row in c.execute('SELECT id,name,source_url,platform,seller_id FROM collection_products ORDER BY rowid DESC')])
                 if path=='/api/history':
                     rid=parse_qs(urlparse(self.path).query).get('id',[''])[0]
                     return self.send(200,[dict(r) for r in c.execute('SELECT * FROM history WHERE target=? ORDER BY seq DESC',(rid,))])
                 if path=='/api/groups':return self.send(200,[dict(r) for r in c.execute('SELECT * FROM runs ORDER BY rowid DESC LIMIT 10')])
                 if path.startswith('/media/'):
-                    parts=path.split('/')
-                    if len(parts)!=4 or parts[2] not in ['customer_img','product_img'] or not re.fullmatch(r'[a-f0-9]+\.(jpg|png|webp|gif)',parts[3]):raise ValueError('Ảnh không hợp lệ.')
-                    p=ROOT/parts[2]/parts[3]
+                    p=local_path(ROOT,'../../'+path[len('/media/'):])
                     return self.send(200,p.read_bytes(),{'jpg':'image/jpeg','png':'image/png','webp':'image/webp','gif':'image/gif'}[p.suffix[1:]])
             self.send(404,{'error':'Không tìm thấy.'})
         except PermissionError as e:self.send(401,{'error':str(e)})
         except (ValueError,FileNotFoundError) as e:self.send(400,{'error':str(e)})
     def do_POST(self):
+        created=[]
+        consumed=[]
+        reused=[]
+        saved=False
         try:
             origin=self.headers.get('Origin')
             if origin and origin!='http://'+self.headers.get('Host',''):raise PermissionError('Origin không hợp lệ.')
@@ -157,15 +161,18 @@ class Handler(BaseHTTPRequestHandler):
                 u=self.annotator(c);name=u['name']
                 if not hmac.compare_digest(self.headers.get('X-CSRF-Token',''),u['csrf']):raise PermissionError('Phiên không hợp lệ. Tải lại trang.')
                 if path=='/api/image':
-                    from PIL import Image
-                    im=Image.open(io.BytesIO(raw));im.verify();ext={'JPEG':'jpg','PNG':'png','WEBP':'webp','GIF':'gif'}.get(im.format)
-                    role=parse_qs(urlparse(self.path).query).get('role',[''])[0]
-                    if role not in ['review','product'] or not ext:raise ValueError('Ảnh/loại ảnh không hợp lệ.')
-                    folder='customer_img' if role=='review' else 'product_img';filename=secrets.token_hex(16)+'.'+ext
-                    (ROOT/folder).mkdir(exist_ok=True);(ROOT/folder/filename).write_bytes(raw)
-                    audit(c,name,'image_upload',filename,{'folder':folder});c.commit();return self.send(200,{'path':'../../'+folder+'/'+filename})
+                    query=parse_qs(urlparse(self.path).query)
+                    role=query.get('role',[''])[0]
+                    uri=stage_upload(c,ROOT,name,query.get('draft',[''])[0],role,raw)
+                    created.append(local_path(ROOT,uri))
+                    audit(c,name,'image_upload',uri,{'role':role})
+                    c.commit();saved=True
+                    return self.send(200,{'path':uri})
                 if path=='/api/review':
-                    rid=b.get('id') or 'rv-'+secrets.token_hex(12);old=c.execute('SELECT * FROM reviews WHERE id=?',(rid,)).fetchone()
+                    rid=b.get('id') or 'draft-'+secrets.token_hex(12);draft=rid
+                    mapped=c.execute('SELECT review_id FROM media_drafts WHERE draft=?',(draft,)).fetchone()
+                    if mapped:rid=mapped['review_id']
+                    old=c.execute('SELECT * FROM reviews WHERE id=?',(rid,)).fetchone()
                     d=json.loads(old['doc']) if old else {'id':rid,'collector':name,'annotations':{},'final':None,'created_at':now()}
                     if old and b.get('version')!=old['version']:return self.send(409,{'error':'Dữ liệu đã đổi. Tải lại trước khi sửa.'})
                     if old and d['collector']!=name:raise PermissionError('Chỉ người thu thập sửa dữ liệu nguồn; dùng chức năng đối chiếu để gán nhãn.')
@@ -177,13 +184,26 @@ class Handler(BaseHTTPRequestHandler):
                     else:
                         product=resolve_product(c,existing_id=b.get('existing_product_id'),source_url=b.get('product_url',''),name=b.get('product_name',''))
                         incoming.update(product_fields(product))
+                    if old:
+                        rn=c.execute('SELECT number FROM media_reviews WHERE review_id=?',(rid,)).fetchone()['number']
+                        pn=product_number(c,incoming['product_id'])
+                    else:
+                        rid,rn,pn=allocate_review(c,draft,incoming['product_id'])
+                        d['id']=rid
+                    # Validate label before creating permanent media files.
+                    label(b,name,rid)
+                    finalize_media(c,ROOT,name,draft,rid,rn,pn,incoming,d.get('review',{}),created,consumed,reused)
                     review=RawReviewRecord.model_validate(dict(incoming,review_id=rid,source='self_collected',source_dataset='ReviewGuard shared'))
                     if not review.review_text.strip() or not review.product_id:raise ValueError('Cần nội dung và sản phẩm.')
                     if 'notes' not in b:b['notes']=d['annotations'].get(name,{}).get('label',{}).get('notes')
                     if old and d['review']!=review.model_dump(mode='json'):d['annotations']={}
                     d['review']=review.model_dump(mode='json');d['annotations'][name]={'label':label(b,name,rid),'verified':b.get('verified') is True,'at':now()}
                     version=old['version']+1 if old else 1
-                    c.execute('INSERT OR REPLACE INTO reviews VALUES(?,?,?)',(rid,version,json.dumps(d,ensure_ascii=False)));audit(c,name,'collect_or_edit',rid,dict(d,version=version));c.commit();return self.send(200,{'id':rid})
+                    c.execute('INSERT OR REPLACE INTO reviews VALUES(?,?,?)',(rid,version,json.dumps(d,ensure_ascii=False)))
+                    audit(c,name,'collect_or_edit',rid,dict(d,version=version))
+                    if reused:audit(c,name,'product_images_reused',rid,{'images':reused})
+                    c.commit();saved=True
+                    return self.send(200,{'id':rid,'reused_product_images':len(reused)})
                 if path in ['/api/annotate','/api/finalize','/api/reopen']:
                     row=c.execute('SELECT * FROM reviews WHERE id=?',(b.get('id'),)).fetchone()
                     if not row:raise ValueError('Review không tồn tại.')
@@ -232,6 +252,14 @@ class Handler(BaseHTTPRequestHandler):
         except PermissionError as e:self.send(403,{'error':str(e)})
         except (ValueError,KeyError,TypeError,StopIteration) as e:self.send(400,{'error':str(e)})
         except Exception:self.send(500,{'error':'Lỗi xử lý máy chủ. Kiểm tra dữ liệu và thử lại.'})
+        finally:
+            if saved:
+                for path in consumed:
+                    try:path.unlink(missing_ok=True)
+                    except OSError:pass  # A locked staging file may be cleaned later.
+            if not saved:
+                for path in created:
+                    path.unlink(missing_ok=True)
 
 def main():
     global DB

@@ -22,7 +22,7 @@ Web dùng `data/interim/annotation_shared.sqlite3`. Khi mở database cũ, serve
 
 Người thu thập lưu dữ liệu nguồn và nhãn của mình. Người còn lại có thể gán nhãn riêng và chốt nhãn cuối. Chọn đúng người trước khi thao tác; không có xác thực danh tính. Giới hạn hai bộ nhãn khi xuất Excel vẫn được giữ.
 
-Ảnh tải lên được lưu trong `customer_img/` và `product_img/`. Excel lưu đường dẫn ảnh, không nhúng ảnh. Rà soát nhóm chỉ đề xuất dấu hiệu để người gán nhãn quyết định, không tự đổi nhãn review.
+Ảnh mới được lưu trong `cus_img/` và `product_img/` sau khi lưu review. Ảnh sản phẩm bắt buộc, ảnh review tùy chọn. Tên đúng cấu trúc `cus-<số review>-<số sản phẩm>` và `product-<số sản phẩm>`; nhiều ảnh dùng thư mục con. Xem [quy tắc ảnh](../../docs/IMAGE_COLLECTION.md). Excel lưu đường dẫn ảnh, không nhúng ảnh. Rà soát nhóm chỉ đề xuất dấu hiệu để người gán nhãn quyết định, không tự đổi nhãn review.
 
 ## Kiểm tra
 

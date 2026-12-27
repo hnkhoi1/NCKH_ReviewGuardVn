@@ -2,6 +2,8 @@
 
 HEADER_MAP = {
     "review_id": "Mã đánh giá",
+    "review_number": "Số thứ tự review",
+    "product_number": "Số thứ tự sản phẩm",
     "platform": "Sàn thương mại điện tử",
     "source": "Nguồn thu thập",
     "source_dataset": "Tên bộ dữ liệu",

@@ -40,6 +40,8 @@ class RawReviewRecord(DataModel):
     star_rating: int | None = Field(default=None, ge=1, le=5)
     posted_at: datetime | None = None
     collection_date: datetime | None = None
+    review_number: int | None = Field(default=None, ge=1)
+    product_number: int | None = Field(default=None, ge=1)
     product_id: str | None = None
     product_name: str | None = None
     source_url: str | None = None
@@ -86,6 +88,8 @@ class NormalizedReviewRecord(DataModel):
     star_rating: int | None = Field(default=None, ge=1, le=5)
     posted_at: datetime | None = None
     collection_date: datetime | None = None
+    review_number: int | None = Field(default=None, ge=1)
+    product_number: int | None = Field(default=None, ge=1)
     product_id: str | None = None
     product_name: str | None = None
     source_url: str | None = None

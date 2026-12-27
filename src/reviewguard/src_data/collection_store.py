@@ -156,7 +156,7 @@ def collection_xlsx(records):
     sheet.title = 'reviews'
     sheet.freeze_panes = 'A2'
     sheet.append(list(EXPORT_HEADERS.values()))
-    numeric = {'star_rating', 'helpful_votes', 'image_similarity_score',
+    numeric = {'review_number', 'product_number', 'star_rating', 'helpful_votes', 'image_similarity_score',
                'annotator_confidence', 'second_annotator_confidence'}
     for index, record in enumerate(records, start=2):
         for column, (key, header) in enumerate(EXPORT_HEADERS.items(), start=1):

@@ -41,3 +41,9 @@ Thumbs.db
 .vscode/
 .idea/
 *.log
+
+# Local collected images and temporary verification files
+cus_img/
+customer_img/
+product_img/
+.codex-tmp/

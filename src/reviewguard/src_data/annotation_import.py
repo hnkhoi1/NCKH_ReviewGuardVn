@@ -160,6 +160,8 @@ def _base_payload(
         "star_rating": _number(_value(row, "star_rating", "rating"), integer=True),
         "posted_at": _datetime(_value(row, "posted_at", "Thời gian đăng đánh giá")),
         "collection_date": _datetime(_value(row, "collection_date")),
+        "review_number": _number(_value(row, "review_number"), integer=True),
+        "product_number": _number(_value(row, "product_number"), integer=True),
         "product_id": _optional_text(_value(row, "product_id")),
         "product_name": _optional_text(_value(row, "product_name")),
         "source_url": _optional_text(_value(row, "source_url")),
@@ -409,3 +411,4 @@ def write_jsonl(path: str | Path, objects: list[Any]) -> None:
         for obj in objects:
             payload = obj.model_dump(mode="json") if hasattr(obj, "model_dump") else obj
             handle.write(json.dumps(payload, ensure_ascii=False) + "\n")
+

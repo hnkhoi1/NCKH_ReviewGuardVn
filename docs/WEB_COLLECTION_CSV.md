@@ -27,7 +27,7 @@ Chưa được người thứ hai gán thì để trống; không sao chép nhã
 
 ## Xuất dữ liệu
 
-Bấm **Xuất Excel (.xlsx)** để tải `self_collected_dataset.xlsx` về thư mục tải xuống của trình duyệt. Sheet `reviews` giữ đủ 43 cột, gồm hai bộ nhãn và nhãn phân xử. Mã được lưu kiểu Text; số sao và độ tự tin là số; văn bản có dấu, xuống dòng và emoji được giữ (chuẩn hóa kiểu xuống dòng sang LF). Có bộ lọc, cố định hàng tiêu đề và màu phân biệt nhóm nhãn. Nhãn chưa có để trống. Nội dung bắt đầu bằng `=` vẫn được lưu là văn bản, không chạy thành công thức.
+Bấm **Xuất Excel (.xlsx)** để tải `self_collected_dataset.xlsx` về thư mục tải xuống của trình duyệt. Sheet `reviews` giữ đủ 45 cột (gồm số thứ tự review và sản phẩm), gồm hai bộ nhãn và nhãn phân xử. Mã được lưu kiểu Text; số sao và độ tự tin là số; văn bản có dấu, xuống dòng và emoji được giữ (chuẩn hóa kiểu xuống dòng sang LF). Có bộ lọc, cố định hàng tiêu đề và màu phân biệt nhóm nhãn. Nhãn chưa có để trống. Nội dung bắt đầu bằng `=` vẫn được lưu là văn bản, không chạy thành công thức.
 
 XLSX lấy dữ liệu mới nhất từ web và giữ review chỉ có trong CSV chuẩn, giống quy tắc hợp nhất của CSV. Nút này chỉ tải bản Excel, không ghi đè CSV hoặc tạo thêm dataset trong `data/raw`. Lịch sử ghi nhận lần xuất. Đường dẫn ảnh là tham chiếu, không nhúng ảnh; để kiểm tra ảnh khi nhập lại, đặt workbook trong `data/raw` hoặc điều chỉnh đường dẫn theo vị trí workbook.
 
