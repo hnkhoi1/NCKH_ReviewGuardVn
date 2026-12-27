@@ -31,3 +31,7 @@ Người thu thập lưu dữ liệu nguồn và nhãn của mình. Người cò
 ```
 
 Có thể thử trên database riêng bằng `--db data/interim/annotation_trial.sqlite3 --port 8766`. Không chạy VS Code Live Server để thay thế server Python.
+
+## Xóa review
+
+Mở review, bấm **Xóa review** và xác nhận. Thao tác xóa mềm: review không còn trong kho, rà soát nhóm hoặc bản xuất mới, kể cả khi CSV cũ còn bản ghi đó. Lịch sử, nhãn và ảnh vẫn được giữ trong máy; số review đã cấp không được dùng lại. File Excel đã tải trước đó không tự thay đổi. Cả hai người được chọn đều có thể xóa vì ứng dụng không xác thực danh tính. Chưa có nút khôi phục trên giao diện.

@@ -11,7 +11,7 @@ from urllib.parse import urlparse, parse_qs
 from reviewguard.models.taxonomy import ReviewAnnotation, AdjudicatedLabel
 from reviewguard.src_data.schema import RawReviewRecord
 from reviewguard.src_data.workbook_headers import HEADER_MAP, OPTIONAL_ANNOTATION_HEADERS
-from reviewguard.src_data.collection_store import initialize_catalog, resolve_product, product_fields, merged_export, merged_records, collection_xlsx, write_atomic
+from reviewguard.src_data.collection_store import initialize_catalog, resolve_product, product_fields, merged_export, merged_records, collection_csv, collection_xlsx, write_atomic
 from reviewguard.src_data.media_store import initialize_media, product_number, allocate_review, stage_upload, gallery, finalize_media, local_path
 ROOT=Path(__file__).resolve().parents[1]
 DB=ROOT/'data/interim/annotation_shared.sqlite3'
@@ -36,6 +36,7 @@ def initialize():
         c.executescript('''CREATE TABLE IF NOT EXISTS annotators(name TEXT PRIMARY KEY);
 CREATE TABLE IF NOT EXISTS reviews(id TEXT PRIMARY KEY,version INTEGER,doc TEXT);
 CREATE TABLE IF NOT EXISTS history(seq INTEGER PRIMARY KEY AUTOINCREMENT,at TEXT,actor TEXT,kind TEXT,target TEXT,payload TEXT);
+CREATE TABLE IF NOT EXISTS deleted_reviews(id TEXT PRIMARY KEY, actor TEXT NOT NULL, deleted_at TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS runs(id TEXT PRIMARY KEY,snapshot TEXT,result TEXT);''')
         # Preserve old attribution, without reading passwords or using old sessions.
         if c.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='users'").fetchone():
@@ -52,7 +53,12 @@ CREATE TABLE IF NOT EXISTS runs(id TEXT PRIMARY KEY,snapshot TEXT,result TEXT);'
 
 
 def audit(c,user,kind,target,payload):c.execute('INSERT INTO history(at,actor,kind,target,payload) VALUES(?,?,?,?,?)',(now(),user,kind,target,json.dumps(payload,ensure_ascii=False)))
-def all_reviews(c):return [dict(json.loads(r['doc']),version=r['version']) for r in c.execute('SELECT * FROM reviews ORDER BY rowid')]
+def all_reviews(c):return [dict(json.loads(r['doc']),version=r['version']) for r in c.execute('SELECT * FROM reviews WHERE id NOT IN (SELECT id FROM deleted_reviews) ORDER BY rowid')]
+def export_records(c):
+    records,previous=merged_records(ROOT/'data/raw/self_collected_merged.csv',all_reviews(c))
+    deleted={row['id'] for row in c.execute('SELECT id FROM deleted_reviews')}
+    return [record for record in records if record['review_id'] not in deleted],previous
+
 def snapshot(docs):return hashlib.sha256(json.dumps([(d['id'],d['version']) for d in docs]).encode()).hexdigest()
 def label(body,user,rid):
     return ReviewAnnotation(annotation_id=rid+':'+user,review_id=rid,annotator_id=user,main_label=body.get('main_label'),sub_labels=body.get('sub_labels',[]),annotator_confidence=body.get('confidence'),notes=body.get('notes')).model_dump(mode='json')
@@ -168,10 +174,22 @@ class Handler(BaseHTTPRequestHandler):
                     audit(c,name,'image_upload',uri,{'role':role})
                     c.commit();saved=True
                     return self.send(200,{'path':uri})
+                if path=='/api/delete-review':
+                    row=c.execute('SELECT * FROM reviews WHERE id=?',(b.get('id'),)).fetchone()
+                    if not row:raise ValueError('Review không tồn tại.')
+                    if c.execute('SELECT 1 FROM deleted_reviews WHERE id=?',(b['id'],)).fetchone():
+                        return self.send(410,{'error':'Review đã được xóa.'})
+                    if b.get('version')!=row['version']:
+                        return self.send(409,{'error':'Review đã thay đổi. Tải lại trước khi xóa.'})
+                    if b.get('confirmed') is not True:raise ValueError('Cần xác nhận xóa review.')
+                    c.execute('INSERT INTO deleted_reviews VALUES(?,?,?)',(b['id'],name,now()))
+                    audit(c,name,'delete_review',b['id'],{'state':json.loads(row['doc']),'version':row['version']})
+                    c.commit();return self.send(200,{})
                 if path=='/api/review':
                     rid=b.get('id') or 'draft-'+secrets.token_hex(12);draft=rid
                     mapped=c.execute('SELECT review_id FROM media_drafts WHERE draft=?',(draft,)).fetchone()
                     if mapped:rid=mapped['review_id']
+                    if c.execute('SELECT 1 FROM deleted_reviews WHERE id=?',(rid,)).fetchone():return self.send(410,{'error':'Review đã được xóa.'})
                     old=c.execute('SELECT * FROM reviews WHERE id=?',(rid,)).fetchone()
                     d=json.loads(old['doc']) if old else {'id':rid,'collector':name,'annotations':{},'final':None,'created_at':now()}
                     if old and b.get('version')!=old['version']:return self.send(409,{'error':'Dữ liệu đã đổi. Tải lại trước khi sửa.'})
@@ -205,6 +223,7 @@ class Handler(BaseHTTPRequestHandler):
                     c.commit();saved=True
                     return self.send(200,{'id':rid,'reused_product_images':len(reused)})
                 if path in ['/api/annotate','/api/finalize','/api/reopen']:
+                    if c.execute('SELECT 1 FROM deleted_reviews WHERE id=?',(b.get('id'),)).fetchone():return self.send(410,{'error':'Review đã được xóa.'})
                     row=c.execute('SELECT * FROM reviews WHERE id=?',(b.get('id'),)).fetchone()
                     if not row:raise ValueError('Review không tồn tại.')
                     if b.get('version')!=row['version']:return self.send(409,{'error':'Phiên bản đã đổi. Tải lại dữ liệu.'})
@@ -236,14 +255,15 @@ class Handler(BaseHTTPRequestHandler):
                     if g.get('decision')!=b.get('previous_decision'):return self.send(409,{'error':'Quyết định nhóm đã đổi. Tải lại.'})
                     g['decision']={'status':b['status'],'notes':b.get('notes',(g.get('decision') or {}).get('notes')),'actor':name,'at':now()};c.execute('UPDATE runs SET result=? WHERE id=?',(json.dumps(result,ensure_ascii=False),b['run_id']));audit(c,name,'group_decision',b['run_id'],g);c.commit();return self.send(200,{})
                 if path=='/api/export-xlsx':
-                    records,_=merged_records(ROOT/'data/raw/self_collected_merged.csv',all_reviews(c))
+                    records,_=export_records(c)
                     content=collection_xlsx(records)
                     audit(c,name,'export_xlsx','self_collected_dataset.xlsx',{'rows':len(records)})
                     c.commit()
                     return self.send(200,content,'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',download='self_collected_dataset.xlsx')
                 if path=='/api/export':
                     p=ROOT/'data/raw/self_collected_merged.csv'
-                    content,previous=merged_export(p,all_reviews(c))
+                    records,previous=export_records(c)
+                    content=collection_csv(records)
                     # Retain the prior snapshot in the authenticated audit log.
                     audit(c,name,'export_snapshot',p.name,{'previous_rows':previous})
                     write_atomic(p,content)

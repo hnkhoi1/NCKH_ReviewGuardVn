@@ -546,3 +546,28 @@ def test_product_dedup_reuses_only_same_product(app):
     other=new_review(3,product_url='https://shopee.vn/product/456/789')
     status,result=a.call('/api/review',other)
     assert status==200 and result['reused_product_images']==0
+
+
+def test_delete_review_preserves_media_and_excludes_csv_fallback(app):
+    from reviewguard.src_data.collection_store import collection_csv,write_atomic
+    from openpyxl import load_workbook
+    Client,root=app
+    a=Client();a.select('alice')
+    assert a.call('/api/review',new_review(0))[0]==200
+    assert a.call('/api/review',new_review(1))[0]==200
+    review=a.call('/api/reviews')[1][0]['review']
+    write_atomic(root/'data/raw/self_collected_merged.csv',collection_csv([review]))
+    request=dict(id='cus-1-1',version=1,confirmed=True)
+    assert a.call('/api/delete-review',dict(request,confirmed=False))[0]==400
+    assert a.call('/api/delete-review',dict(request,version=0))[0]==409
+    assert a.call('/api/delete-review',request)[0]==200
+    assert len(a.call('/api/reviews')[1])==1
+    assert a.call('/api/delete-review',request)[0]==410
+    assert a.call('/api/review',new_review(0,version=1))[0]==410
+    assert a.call('/api/annotate',request)[0]==410
+    assert any(row['kind']=='delete_review' for row in a.call('/api/history?id=cus-1-1')[1])
+    for uri in review['seller_product_uris']:assert (root/'data/raw'/uri).is_file()
+    _,data=a.xlsx()
+    book=load_workbook(io.BytesIO(data));values=list(book.active.values);book.close()
+    assert len(values)==2 and values[1][0]=='cus-2-1'
+    assert a.call('/api/review',new_review(2))[1]['id']=='cus-3-1'
