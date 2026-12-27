@@ -1,3 +1,5 @@
+> **Neon / Render:** SQL copy vào Neon: [sql/neon_schema.sql](sql/neon_schema.sql). Xem [hướng dẫn triển khai và chuyển dữ liệu](docs/NEON_DEPLOYMENT.md). Local vẫn dùng SQLite khi không đặt DATABASE_URL.
+
 > **Ảnh cập nhật 27/12/2026:** review mới dùng mã `cus-<số review>-<số sản phẩm>`, ảnh sản phẩm dùng tên `product-<số sản phẩm>`. Ảnh review tùy chọn, ảnh sản phẩm bắt buộc (có thể dùng lại). Xem [hướng dẫn ảnh và kiểm thử](docs/IMAGE_COLLECTION.md).
 
 > **Giao diện cập nhật 26/12/2026:** chạy `python scripts/serve_annotation.py`, mở http://127.0.0.1:8765. Đã bỏ hoàn toàn đăng nhập; chọn người gán nhãn trên thanh công cụ để giữ riêng hai bộ nhãn. Bỏ ô lý do/bằng chứng; chỉ có nút **Xuất Excel (.xlsx)**. Nhãn cuối vẫn cần người còn lại xác nhận đã đối chiếu nguồn. Khởi động lại server và Ctrl+F5 sau cập nhật.

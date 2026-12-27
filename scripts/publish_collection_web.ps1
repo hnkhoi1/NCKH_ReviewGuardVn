@@ -6,6 +6,9 @@ function Invoke-Git {
 }
 $source = Split-Path $PSScriptRoot -Parent
 $files = @(
+ '.env.example','render.yaml','sql/neon_schema.sql','docs/NEON_DEPLOYMENT.md',
+ 'scripts/migrate_to_neon.py','src/reviewguard/src_data/postgres.py','src/reviewguard/src_data/object_storage.py',
+ 'tests/conftest.py','tests/test_cloud_storage.py',
  '.gitignore','README.md','app/README.md','requirements.txt','pyproject.toml',
  'app/collection/shared.template','app/collection/shared.html',
  'app/collection/ReviewGuardVN_NhapNhanh.html','app/collection/README.md','app/collection/SHARED.md',
@@ -36,7 +39,7 @@ try {
     Set-Location $publish
     Invoke-Git add -- @files
     Invoke-Git diff --cached --stat
-    & "$source/.venv/Scripts/python.exe" -m pytest -q tests/test_shared_annotation.py tests/test_image_processing.py
+    & "$source/.venv/Scripts/python.exe" -m pytest -q tests/test_shared_annotation.py tests/test_image_processing.py tests/test_cloud_storage.py
     if ($LASTEXITCODE -ne 0) { throw 'Tests failed; no commit or push performed.' }
     & git diff --cached --quiet
     if ($LASTEXITCODE -eq 0) { Write-Output 'No changes to publish.'; return }

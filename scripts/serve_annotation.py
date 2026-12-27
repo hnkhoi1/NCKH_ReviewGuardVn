@@ -1,5 +1,6 @@
 """Local annotation web app with named annotators and no password login."""
 from __future__ import annotations
+import os, base64
 import argparse, csv, hashlib, hmac, io, json, re, secrets, sqlite3, unicodedata
 from collections import defaultdict
 from contextlib import contextmanager
@@ -13,7 +14,10 @@ from reviewguard.src_data.schema import RawReviewRecord
 from reviewguard.src_data.workbook_headers import HEADER_MAP, OPTIONAL_ANNOTATION_HEADERS
 from reviewguard.src_data.collection_store import initialize_catalog, resolve_product, product_fields, merged_export, merged_records, collection_csv, collection_xlsx, write_atomic
 from reviewguard.src_data.media_store import initialize_media, product_number, allocate_review, stage_upload, gallery, finalize_media, local_path
-ROOT=Path(__file__).resolve().parents[1]
+CODE_ROOT=Path(__file__).resolve().parents[1]
+ROOT=Path(os.getenv('DATA_ROOT',str(CODE_ROOT))).resolve()
+from reviewguard.src_data import object_storage
+from reviewguard.src_data.postgres import connect_postgres
 DB=ROOT/'data/interim/annotation_shared.sqlite3'
 LOCAL_CSRF=secrets.token_urlsafe(32)
 
@@ -23,6 +27,9 @@ def annotator_names(c):
 def now(): return datetime.now(timezone.utc).isoformat()
 @contextmanager
 def connect():
+    if os.getenv('DATABASE_URL'):
+        with connect_postgres() as c:yield c
+        return
     c=sqlite3.connect(DB,timeout=15);c.row_factory=sqlite3.Row
     try:
         with c:
@@ -33,13 +40,14 @@ def connect():
 def initialize():
     DB.parent.mkdir(parents=True,exist_ok=True)
     with connect() as c:
+        if getattr(c,'postgres',False):c.execute('BEGIN IMMEDIATE')
         c.executescript('''CREATE TABLE IF NOT EXISTS annotators(name TEXT PRIMARY KEY);
 CREATE TABLE IF NOT EXISTS reviews(id TEXT PRIMARY KEY,version INTEGER,doc TEXT);
 CREATE TABLE IF NOT EXISTS history(seq INTEGER PRIMARY KEY AUTOINCREMENT,at TEXT,actor TEXT,kind TEXT,target TEXT,payload TEXT);
 CREATE TABLE IF NOT EXISTS deleted_reviews(id TEXT PRIMARY KEY, actor TEXT NOT NULL, deleted_at TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS runs(id TEXT PRIMARY KEY,snapshot TEXT,result TEXT);''')
         # Preserve old attribution, without reading passwords or using old sessions.
-        if c.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='users'").fetchone():
+        if not getattr(c,'postgres',False) and c.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='users'").fetchone():
             c.execute('INSERT OR IGNORE INTO annotators(name) SELECT name FROM users ORDER BY rowid')
         for row in c.execute('SELECT doc FROM reviews ORDER BY rowid'):
             doc=json.loads(row['doc'])
@@ -129,13 +137,23 @@ class Handler(BaseHTTPRequestHandler):
         name=self.headers.get('X-Annotator') or names[0]
         if name not in names:raise ValueError('Người gán nhãn không hợp lệ. Tải lại trang.')
         return {'name':name,'admin':True,'csrf':LOCAL_CSRF}
+    def authorized(self):
+        if not os.getenv('APP_ACCESS_PASSWORD'):return True
+        expected=base64.b64encode((os.getenv('APP_ACCESS_USER','reviewguard')+':'+os.environ['APP_ACCESS_PASSWORD']).encode()).decode()
+        if hmac.compare_digest(self.headers.get('Authorization',''),'Basic '+expected):return True
+        self.send_response(401)
+        self.send_header('WWW-Authenticate','Basic realm="ReviewGuard", charset="UTF-8"')
+        self.send_header('Content-Length','0');self.end_headers()
+        return False
     def do_GET(self):
+        if self.path=='/health':return self.send(200,{'status':'ok'})
+        if not self.authorized():return
         try:
             path=urlparse(self.path).path
             with connect() as c:
                 if path == '/' or path.lower().endswith('.html'):
                     if path != '/': return self.redirect('/')
-                    return self.send(200,(ROOT/'app/collection/shared.template').read_bytes(),'text/html; charset=utf-8')
+                    return self.send(200,(CODE_ROOT/'app/collection/shared.template').read_bytes(),'text/html; charset=utf-8')
                 u=self.annotator(c)
                 if path=='/api/me':return self.send(200,{'name':u['name'],'admin':bool(u['admin']),'csrf':u['csrf'],'annotators':annotator_names(c)})
                 if path=='/api/reviews':return self.send(200,all_reviews(c))
@@ -151,13 +169,14 @@ class Handler(BaseHTTPRequestHandler):
         except PermissionError as e:self.send(401,{'error':str(e)})
         except (ValueError,FileNotFoundError) as e:self.send(400,{'error':str(e)})
     def do_POST(self):
+        if not self.authorized():return
         created=[]
         consumed=[]
         reused=[]
         saved=False
         try:
             origin=self.headers.get('Origin')
-            if origin and origin!='http://'+self.headers.get('Host',''):raise PermissionError('Origin không hợp lệ.')
+            if origin and origin!=os.getenv('APP_BASE_URL','http://'+self.headers.get('Host','')).rstrip('/'):raise PermissionError('Origin không hợp lệ.')
             length=int(self.headers.get('Content-Length',0))
             if not 0<length<=21*1024*1024:raise ValueError('Yêu cầu quá lớn/rỗng.')
             raw=self.rfile.read(length);path=urlparse(self.path).path
@@ -172,6 +191,7 @@ class Handler(BaseHTTPRequestHandler):
                     uri=stage_upload(c,ROOT,name,query.get('draft',[''])[0],role,raw)
                     created.append(local_path(ROOT,uri))
                     audit(c,name,'image_upload',uri,{'role':role})
+                    for path in created:object_storage.persist(ROOT,path)
                     c.commit();saved=True
                     return self.send(200,{'path':uri})
                 if path=='/api/delete-review':
@@ -219,6 +239,7 @@ class Handler(BaseHTTPRequestHandler):
                     version=old['version']+1 if old else 1
                     c.execute('INSERT OR REPLACE INTO reviews VALUES(?,?,?)',(rid,version,json.dumps(d,ensure_ascii=False)))
                     audit(c,name,'collect_or_edit',rid,dict(d,version=version))
+                    for path in created:object_storage.persist(ROOT,path)
                     if reused:audit(c,name,'product_images_reused',rid,{'images':reused})
                     c.commit();saved=True
                     return self.send(200,{'id':rid,'reused_product_images':len(reused)})
@@ -275,21 +296,22 @@ class Handler(BaseHTTPRequestHandler):
         finally:
             if saved:
                 for path in consumed:
-                    try:path.unlink(missing_ok=True)
+                    try:object_storage.remove(ROOT,path)
                     except OSError:pass  # A locked staging file may be cleaned later.
             if not saved:
                 for path in created:
-                    path.unlink(missing_ok=True)
+                    object_storage.remove(ROOT,path)
 
 def main():
     global DB
     parser=argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--host',default='127.0.0.1')
-    parser.add_argument('--port',type=int,default=8765)
+    parser.add_argument('--host',default='0.0.0.0' if os.getenv('PORT') else '127.0.0.1')
+    parser.add_argument('--port',type=int,default=int(os.getenv('PORT','8765')))
     parser.add_argument('--db',type=Path,default=DB)
     args=parser.parse_args()
     if args.host not in {'127.0.0.1','localhost'}:
-        parser.error('Web không đăng nhập chỉ chạy trên localhost (127.0.0.1).')
+        if not all(os.getenv(k) for k in ['APP_ACCESS_PASSWORD','APP_BASE_URL','DATABASE_URL','STORAGE_BUCKET','STORAGE_ENDPOINT_URL','STORAGE_ACCESS_KEY_ID','STORAGE_SECRET_ACCESS_KEY']):
+            parser.error('Cloud cần Neon, Object Storage, APP_BASE_URL và APP_ACCESS_PASSWORD.')
     DB=args.db
     initialize()
     print(f'Open http://{args.host}:{args.port} (shared database: {DB})',flush=True)

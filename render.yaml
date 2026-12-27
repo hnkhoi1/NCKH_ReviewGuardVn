@@ -1,0 +1,30 @@
+services:
+  - type: web
+    name: reviewguard-vn
+    runtime: python
+    region: singapore
+    branch: feature/week1-huy
+    buildCommand: pip install -r requirements.txt && pip install -e .
+    startCommand: python scripts/serve_annotation.py
+    healthCheckPath: /health
+    envVars:
+      - key: DATA_ROOT
+        value: /tmp/reviewguard
+      - key: DATABASE_URL
+        sync: false
+      - key: STORAGE_ENDPOINT_URL
+        sync: false
+      - key: STORAGE_ACCESS_KEY_ID
+        sync: false
+      - key: STORAGE_SECRET_ACCESS_KEY
+        sync: false
+      - key: STORAGE_BUCKET
+        sync: false
+      - key: STORAGE_REGION
+        sync: false
+      - key: APP_BASE_URL
+        sync: false
+      - key: APP_ACCESS_USER
+        value: reviewguard
+      - key: APP_ACCESS_PASSWORD
+        sync: false

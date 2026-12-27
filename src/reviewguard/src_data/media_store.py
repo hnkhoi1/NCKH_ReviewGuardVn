@@ -8,6 +8,7 @@ from pathlib import Path
 from PIL import Image
 from reviewguard.image_compare import compare_images
 from .image_dedup import find_duplicate
+from . import object_storage
 
 
 def initialize_media(c):
@@ -58,6 +59,7 @@ def local_path(root, uri):
     allowed = [base / f for f in ('cus_img', 'customer_img', 'product_img', 'data/interim/image_uploads')]
     if not path.is_relative_to(base) or not any(path.is_relative_to(folder.resolve()) for folder in allowed) or '..' in Path(relative).parts:
         raise ValueError('Đường dẫn ảnh vượt thư mục lưu trữ.')
+    object_storage.ensure_local(root,path)
     return path
 
 

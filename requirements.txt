@@ -5,3 +5,7 @@ pytest>=7.4
 # Shared annotation server: validate images uploaded by annotators
 Pillow>=10.0
 # Optional image tools: img_processed/requirements.txt
+
+# Neon PostgreSQL and private S3-compatible image storage
+psycopg[binary]>=3.2,<4
+boto3>=1.35,<2
