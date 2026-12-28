@@ -46,7 +46,7 @@ def allocate_review(c, draft, pid):
     return rid, rn, pn
 
 
-def local_path(root, uri):
+def local_path(root, uri, *, fetch=True):
     # Only image storage paths may be read. Never follow arbitrary file paths/URLs.
     value = str(uri).replace('\\', '/')
     if not value.startswith('../../'):
@@ -59,7 +59,8 @@ def local_path(root, uri):
     allowed = [base / f for f in ('cus_img', 'customer_img', 'product_img', 'data/interim/image_uploads')]
     if not path.is_relative_to(base) or not any(path.is_relative_to(folder.resolve()) for folder in allowed) or '..' in Path(relative).parts:
         raise ValueError('Đường dẫn ảnh vượt thư mục lưu trữ.')
-    object_storage.ensure_local(root,path)
+    if fetch:
+        object_storage.ensure_local(root, path)
     return path
 
 
@@ -83,7 +84,7 @@ def stage_upload(c, root, actor, draft, role, raw):
     if not ext:
         raise ValueError('Định dạng ảnh chưa hỗ trợ.')
     uri = '../../data/interim/image_uploads/' + secrets.token_hex(16) + '.' + ext
-    path = local_path(root, uri)
+    path = local_path(root, uri, fetch=False)
     path.parent.mkdir(parents=True, exist_ok=True)
     with path.open('xb') as handle:
         handle.write(raw)

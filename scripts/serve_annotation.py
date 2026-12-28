@@ -292,7 +292,21 @@ class Handler(BaseHTTPRequestHandler):
                 self.send(404,{'error':'Không tìm thấy.'})
         except PermissionError as e:self.send(403,{'error':str(e)})
         except (ValueError,KeyError,TypeError,StopIteration) as e:self.send(400,{'error':str(e)})
-        except Exception:self.send(500,{'error':'Lỗi xử lý máy chủ. Kiểm tra dữ liệu và thử lại.'})
+        except Exception as exc:
+            reference = secrets.token_hex(4)
+            details = getattr(exc, 'response', {})
+            code = details.get('Error', {}).get('Code') if isinstance(details, dict) else None
+            code = str(code or getattr(exc, 'sqlstate', None) or type(exc).__name__)
+            code = re.sub(r'[^a-zA-Z0-9_-]', '', code)[:64]
+            endpoint = urlparse(self.path).path
+            print(f"Request failed ref={reference} endpoint={endpoint} code={code}", flush=True)
+            message = {
+                'AccessDenied': 'Kho ảnh từ chối truy cập. Kiểm tra quyền ghi của tài khoản lưu trữ.',
+                'NoSuchBucket': 'Không tìm thấy bucket ảnh. Kiểm tra STORAGE_BUCKET.',
+                'InvalidAccessKeyId': 'Kho ảnh từ chối access key. Kiểm tra cấu hình lưu trữ.',
+                'SignatureDoesNotMatch': 'Chữ ký truy cập kho ảnh không hợp lệ. Kiểm tra thông tin kết nối lưu trữ.',
+            }.get(code, 'Máy chủ chưa xử lý được yêu cầu.')
+            self.send(500, {'error': f'{message} Mã tra cứu: {reference}.'})
         finally:
             if saved:
                 for path in consumed:
